@@ -1,0 +1,57 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #f9fafb;
+  background: #111827;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+}
+
+main {
+  width: min(100% - 3rem, 42rem);
+  padding: 4rem 0;
+}
+
+.eyebrow {
+  color: #34d399;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+
+h1 {
+  max-width: 12ch;
+  margin: 1.5rem 0;
+  font-size: clamp(2.75rem, 9vw, 5rem);
+  line-height: 0.98;
+  letter-spacing: -0.06em;
+}
+
+.description {
+  max-width: 34rem;
+  color: #9ca3af;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+a {
+  display: inline-block;
+  margin-top: 1.5rem;
+  padding: 0.8rem 1rem;
+  border-radius: 0.5rem;
+  background: #34d399;
+  color: #111827;
+  font-weight: 700;
+  text-decoration: none;
+}

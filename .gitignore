@@ -3,3 +3,9 @@ __pycache__/
 *.py[cod]
 db.sqlite3
 .env
+.env.*
+!.env.example
+!.env.production.example
+node_modules/
+portal/dist/
+staticfiles/

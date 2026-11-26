@@ -5,32 +5,103 @@ them; cross-app infrastructure belongs in `common/`.
 
 ## Local development
 
-Docker Compose starts Django and PostgreSQL. From the repository root:
+Docker Compose starts the Django API, React portal, worker, PostGIS, and Redis.
+Create a local environment file, replace the secret/password placeholders, and
+build/start the services:
 
 ```powershell
+Copy-Item .env.example .env
 docker compose up --build
 ```
 
 In another terminal, apply migrations:
 
 ```powershell
-docker compose exec web python manage.py migrate
+docker compose exec api python manage.py migrate
 ```
 
-The app is available at <http://localhost:8000>. Stop the services with
-`docker compose down`; the PostgreSQL data volume is preserved. To remove the
-local database data as well, run `docker compose down --volumes`.
+Run the API test suite with:
 
-The local settings use PostgreSQL when `DB_HOST` is set (as in Compose), and
-SQLite otherwise. For staging or production, set `DJANGO_SETTINGS_MODULE` to
-`config.settings.staging` or `config.settings.production`, and provide
-`DJANGO_SECRET_KEY` and `DJANGO_ALLOWED_HOSTS` (a comma-separated list). Those
-environments use PostgreSQL settings configured with `DB_NAME`, `DB_USER`,
-`DB_PASSWORD`, `DB_HOST`, and `DB_PORT`.
+```powershell
+docker compose exec api pytest
+```
+
+Registration is available at `POST /api/v1/auth/register/`; obtain and refresh
+JWTs at `/api/v1/auth/token/` and `/api/v1/auth/token/refresh/`. The authenticated
+profile endpoint is `/api/v1/auth/me/`; revoke the authenticated refresh token
+at `POST /api/v1/auth/logout/`. Gym discovery is `GET /api/v1/gyms/`,
+with optional city, price, rating, service, facility, and coordinate/radius
+filters. New gyms begin pending approval; owners can view their own pending
+listing while public discovery only returns active gyms. Platform staff can
+approve listings in Django admin.
+
+Nutrition APIs are under `/api/v1/nutrition/`. Partner kitchens register with
+`POST /api/v1/nutrition/kitchens/`; owners can add ingredients and draft menu
+items under their kitchen. Platform staff activate kitchens and verify
+ingredient nutrition data in Django admin. Only active kitchens and published
+menu items with verified recipe/customization ingredients appear in the public
+menu. `POST /api/v1/nutrition/menu-items/{id}/quote/` calculates the current
+database price, selected portion/customization nutrition, and allergens;
+client-supplied prices are ignored. Quotes do not include delivery, taxes, or
+checkout.
+
+The portal is available at <http://localhost:5173> and the Django API at
+<http://localhost:8000>. PostGIS data persists in a named volume. Stop the
+services with `docker compose down`; to remove the local database data as well,
+run `docker compose down --volumes`. The credentials in `.env.example` are for
+local development only.
+
+## Production images
+
+The backend Dockerfile has separate development and production targets. The
+production target runs non-root Gunicorn workers through WSGI, collects static
+files into WhiteNoise, and never starts Django's development server. The portal
+image builds the pinned React dependencies and serves the production bundle
+from non-root Nginx. Direct Python and JavaScript dependencies are pinned;
+`portal/package-lock.json` locks the frontend dependency tree.
+
+Production Compose expects externally managed PostGIS and Redis services. Set
+`DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `DB_NAME`, `DB_USER`,
+`DB_PASSWORD`, `DB_HOST`, and `CELERY_BROKER_URL` in the deployment
+environment (for example, copy `.env.production.example` to `.env.production`
+and replace every placeholder), then run:
+
+```powershell
+docker compose --env-file .env.production -f compose.production.yaml build
+docker compose --env-file .env.production -f compose.production.yaml run --rm api python manage.py migrate
+docker compose --env-file .env.production -f compose.production.yaml up -d
+```
+
+The portal is exposed on port 8080 by default (`PORTAL_PORT` can override it).
+Place it behind a trusted TLS-terminating reverse proxy that overwrites
+`X-Forwarded-Proto`; production Django settings use that header for HTTPS
+redirects. No production credentials are stored in the image.
+
+Settings are split into `config.settings.local`, `config.settings.staging`, and
+`config.settings.production`. Local development requires PostGIS through
+Compose; SQLite is not used for GIS-backed tests.
 
 ## Layout
 
 - `apps/`: business capabilities, kept as Django apps in one deployable.
 - `common/`: shared cross-cutting utilities.
 - `config/`: environment-specific settings and ASGI, WSGI, URL, and Celery setup.
+- `portal/`: React/Vite member and gym management portal.
 - `tests/`: factories and API, service, and security test packages.
+
+Each business app keeps the same layer boundaries:
+
+- `models.py`: persisted domain state and relationships.
+- `serializers.py`: API input validation and output representation (Django REST
+  Framework).
+- `views.py`: HTTP orchestration and response handling; keep business rules out.
+- `services.py`: business operations such as `create_gym()` or `create_order()`.
+  Wrap critical multi-write operations in `transaction.atomic()`.
+- `selectors.py`: read-only query and retrieval functions.
+- `permissions.py`: access-control rules for the app's endpoints and objects.
+- `tasks.py`: asynchronous work delegated to Celery.
+- `tests.py`: app-specific model, service, API, and permission tests.
+
+Accounts, gyms, and the nutrition catalog/quote foundation are implemented.
+Cart, checkout, subscriptions, payments, AI integration, media uploads, and
+other domains remain for later implementation phases.
