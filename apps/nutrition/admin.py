@@ -42,7 +42,14 @@ class AllergenAdmin(admin.ModelAdmin):
 
 @admin.register(Ingredient)
 class IngredientAdmin(admin.ModelAdmin):
-    list_display = ("name", "kitchen", "is_verified", "verified_by", "verified_at")
+    list_display = (
+        "name",
+        "kitchen",
+        "rate_per_kg",
+        "is_verified",
+        "verified_by",
+        "verified_at",
+    )
     list_filter = ("is_verified", "kitchen__city")
     search_fields = ("name", "kitchen__name", "source_label")
     readonly_fields = ("is_verified", "verified_by", "verified_at")
@@ -60,7 +67,15 @@ class IngredientAdmin(admin.ModelAdmin):
 
 @admin.register(MenuItem)
 class MenuItemAdmin(admin.ModelAdmin):
-    list_display = ("name", "kitchen", "base_price", "currency", "status")
+    list_display = (
+        "name",
+        "kitchen",
+        "category",
+        "veg_type",
+        "base_price",
+        "currency",
+        "status",
+    )
     list_filter = ("status", "kitchen__city")
     search_fields = ("name", "kitchen__name")
     inlines = (

@@ -56,6 +56,7 @@ def make_published_item(owner):
         protein_g_per_100g=Decimal("31"),
         carbohydrates_g_per_100g=Decimal("0"),
         fat_g_per_100g=Decimal("3.6"),
+        rate_per_kg=Decimal("300"),
         source_label="Kitchen nutrition analysis",
     )
     cheese = Ingredient.objects.create(
@@ -65,6 +66,7 @@ def make_published_item(owner):
         protein_g_per_100g=Decimal("25"),
         carbohydrates_g_per_100g=Decimal("1"),
         fat_g_per_100g=Decimal("33"),
+        rate_per_kg=Decimal("800"),
         source_label="Kitchen nutrition analysis",
     )
     verify_ingredient(ingredient=chicken, verified_by=verifier)
@@ -95,7 +97,7 @@ def make_published_item(owner):
         amount_g=Decimal("50"),
         price_delta=Decimal("30.00"),
     )
-    publish_menu_item(menu_item=item)
+    item = publish_menu_item(menu_item=item)
     return kitchen, item, portion, customization
 
 
@@ -146,6 +148,7 @@ def test_partner_can_create_unverified_ingredients_and_draft_menu_items():
             "protein_g_per_100g": "16.9",
             "carbohydrates_g_per_100g": "66.3",
             "fat_g_per_100g": "6.9",
+            "rate_per_kg": "100.00",
             "source_label": "Supplier label",
         },
         format="json",
@@ -156,6 +159,8 @@ def test_partner_can_create_unverified_ingredients_and_draft_menu_items():
         f"/api/v1/nutrition/kitchens/{kitchen_id}/menu-items/",
         {
             "name": "Oat bowl",
+            "category": MenuItem.Category.LUNCH,
+            "veg_type": MenuItem.VegType.VEGAN,
             "base_price": "120.00",
             "ingredients": [
                 {
@@ -171,6 +176,10 @@ def test_partner_can_create_unverified_ingredients_and_draft_menu_items():
     assert ingredient_response.data["is_verified"] is False
     assert item_response.status_code == 201
     assert item_response.data["status"] == MenuItem.Status.DRAFT
+    assert item_response.data["category"] == MenuItem.Category.LUNCH
+    assert item_response.data["veg_type"] == MenuItem.VegType.VEGAN
+    assert item_response.data["recipe_weight_g"] == "100.00"
+    assert item_response.data["estimated_ingredient_cost"] == "10.00"
 
     Kitchen.objects.filter(pk=kitchen_id).update(status=Kitchen.Status.ACTIVE)
     publish_response = client.post(
@@ -192,9 +201,25 @@ def test_meal_quote_calculates_price_and_nutrition_from_verified_data():
 
     assert quote.total_price == Decimal("250.00")
     assert quote.currency == "INR"
+    assert quote.weight_g == Decimal("375.00")
+    assert quote.ingredient_cost == Decimal("150.00")
     assert quote.nutrition["calories_kcal"] == Decimal("795.00")
     assert quote.nutrition["protein_g"] == Decimal("111.75")
     assert quote.allergens == ("Milk",)
+
+    half_portion = MenuPortion.objects.create(
+        menu_item=item,
+        name="Half",
+        multiplier=Decimal("0.50"),
+        price_delta=Decimal("-100.00"),
+    )
+    half_quote = calculate_meal_price(
+        menu_item=item,
+        portion_id=half_portion.id,
+    )
+    assert half_quote.total_price == Decimal("100.00")
+    assert half_quote.weight_g == Decimal("100.00")
+    assert half_quote.ingredient_cost == Decimal("30.00")
 
 
 def test_public_menu_excludes_unverified_available_customizations():
@@ -300,4 +325,5 @@ def test_quote_api_uses_database_price_instead_of_client_price():
 
     assert response.status_code == 200
     assert response.data["total_price"] == "250.00"
+    assert response.data["weight_g"] == "375.00"
     assert response.data["nutrition"]["calories_kcal"] == "795.00"

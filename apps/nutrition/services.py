@@ -42,8 +42,16 @@ def _has_verified_nutrition(ingredient):
 class MealQuote:
     total_price: Decimal
     currency: str
+    weight_g: Decimal
+    ingredient_cost: Decimal
     nutrition: dict
     allergens: tuple
+
+
+@dataclass(frozen=True)
+class RecipeEstimate:
+    weight_g: Decimal
+    ingredient_cost: Decimal
 
 
 @transaction.atomic
@@ -139,6 +147,24 @@ def create_menu_item(*, kitchen, data):
         option.full_clean()
     MenuCustomization.objects.bulk_create(customizations)
     return item
+
+
+def estimate_recipe_cost(*, menu_item):
+    recipe = menu_item.recipe_ingredients.select_related("ingredient")
+    weight_g = ZERO
+    ingredient_cost = ZERO
+    for entry in recipe:
+        weight_g += entry.amount_g
+        ingredient_cost += (
+            entry.ingredient.rate_per_kg * entry.amount_g / Decimal("1000")
+        )
+    return RecipeEstimate(
+        weight_g=weight_g.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        ingredient_cost=ingredient_cost.quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        ),
+    )
 
 
 @transaction.atomic
@@ -336,7 +362,13 @@ def calculate_meal_price(*, menu_item, portion_id=None, customization_ids=()):
 
     totals = {name: Decimal("0") for name in NUTRITION_FIELDS}
     allergens = set()
+    weight_g = ZERO
+    ingredient_cost = ZERO
     for ingredient, amount_g in ingredient_amounts.values():
+        weight_g += amount_g
+        ingredient_cost += (
+            ingredient.rate_per_kg * amount_g / Decimal("1000")
+        )
         for output_name, field_name in NUTRITION_FIELDS.items():
             totals[output_name] += (
                 getattr(ingredient, field_name) * amount_g / HUNDRED
@@ -353,9 +385,16 @@ def calculate_meal_price(*, menu_item, portion_id=None, customization_ids=()):
         (option.price_delta for option in options),
         ZERO,
     )
+    if total_price < ZERO:
+        raise ValidationError("The selected menu options cannot have a negative price.")
     return MealQuote(
         total_price=total_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
         currency=menu_item.currency,
+        weight_g=weight_g.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        ingredient_cost=ingredient_cost.quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        ),
         nutrition=nutrition,
         allergens=tuple(sorted(allergens)),
     )

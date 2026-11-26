@@ -91,6 +91,12 @@ class Ingredient(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(0)],
     )
+    rate_per_kg = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        validators=[MinValueValidator(0)],
+    )
     fiber_g_per_100g = models.DecimalField(
         max_digits=8,
         decimal_places=2,
@@ -142,6 +148,22 @@ class MenuItem(models.Model):
         PUBLISHED = "published", "Published"
         ARCHIVED = "archived", "Archived"
 
+    class Category(models.TextChoices):
+        BREAKFAST = "breakfast", "Breakfast"
+        LUNCH = "lunch", "Lunch"
+        DINNER = "dinner", "Dinner"
+        SNACK = "snack", "Snack"
+        BEVERAGE = "beverage", "Beverage"
+        DESSERT = "dessert", "Dessert"
+        OTHER = "other", "Other"
+
+    class VegType(models.TextChoices):
+        VEGETARIAN = "vegetarian", "Vegetarian"
+        VEGAN = "vegan", "Vegan"
+        EGG = "egg", "Egg"
+        NON_VEGETARIAN = "non_vegetarian", "Non-vegetarian"
+        UNSPECIFIED = "unspecified", "Unspecified"
+
     kitchen = models.ForeignKey(
         Kitchen,
         on_delete=models.CASCADE,
@@ -149,6 +171,16 @@ class MenuItem(models.Model):
     )
     name = models.CharField(max_length=160)
     description = models.TextField(blank=True)
+    category = models.CharField(
+        max_length=16,
+        choices=Category.choices,
+        default=Category.OTHER,
+    )
+    veg_type = models.CharField(
+        max_length=16,
+        choices=VegType.choices,
+        default=VegType.UNSPECIFIED,
+    )
     base_price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -238,7 +270,6 @@ class MenuPortion(models.Model):
         max_digits=10,
         decimal_places=2,
         default=0,
-        validators=[MinValueValidator(0)],
     )
     is_available = models.BooleanField(default=True)
 

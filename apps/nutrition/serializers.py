@@ -12,7 +12,12 @@ from .models import (
     MenuItemIngredient,
     MenuPortion,
 )
-from .services import create_ingredient, create_kitchen, create_menu_item
+from .services import (
+    create_ingredient,
+    create_kitchen,
+    create_menu_item,
+    estimate_recipe_cost,
+)
 
 
 def _run_service(service, **kwargs):
@@ -80,6 +85,7 @@ class IngredientSerializer(serializers.ModelSerializer):
             "protein_g_per_100g",
             "carbohydrates_g_per_100g",
             "fat_g_per_100g",
+            "rate_per_kg",
             "fiber_g_per_100g",
             "sodium_mg_per_100g",
             "source_label",
@@ -90,6 +96,11 @@ class IngredientSerializer(serializers.ModelSerializer):
 
 
 class IngredientCreateSerializer(serializers.ModelSerializer):
+    rate_per_kg = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0"),
+    )
     allergen_ids = serializers.PrimaryKeyRelatedField(
         source="allergens",
         queryset=Allergen.objects.all(),
@@ -100,16 +111,20 @@ class IngredientCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Ingredient
         fields = (
+            "id",
             "name",
             "calories_kcal_per_100g",
             "protein_g_per_100g",
             "carbohydrates_g_per_100g",
             "fat_g_per_100g",
+            "rate_per_kg",
             "fiber_g_per_100g",
             "sodium_mg_per_100g",
             "source_label",
             "allergen_ids",
+            "is_verified",
         )
+        read_only_fields = ("id", "is_verified")
 
     def create(self, validated_data):
         return _run_service(
@@ -200,12 +215,11 @@ class MenuPortionInputSerializer(serializers.Serializer):
     multiplier = serializers.DecimalField(
         max_digits=5,
         decimal_places=2,
-        min_value=0.01,
+        min_value=Decimal("0.01"),
     )
     price_delta = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
-        min_value=0,
         default=0,
     )
 
@@ -220,7 +234,7 @@ class MenuCustomizationInputSerializer(serializers.Serializer):
     amount_g = serializers.DecimalField(
         max_digits=8,
         decimal_places=2,
-        min_value=0.01,
+        min_value=Decimal("0.01"),
         required=False,
         allow_null=True,
     )
@@ -248,6 +262,14 @@ class MenuCustomizationInputSerializer(serializers.Serializer):
 class MenuItemCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=160)
     description = serializers.CharField(required=False, allow_blank=True, default="")
+    category = serializers.ChoiceField(
+        choices=MenuItem.Category.choices,
+        default=MenuItem.Category.OTHER,
+    )
+    veg_type = serializers.ChoiceField(
+        choices=MenuItem.VegType.choices,
+        default=MenuItem.VegType.UNSPECIFIED,
+    )
     base_price = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -352,6 +374,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
     portions = serializers.SerializerMethodField()
     customizations = serializers.SerializerMethodField()
     nutrition = serializers.SerializerMethodField()
+    weight_g = serializers.SerializerMethodField()
     allergens = serializers.SerializerMethodField()
 
     class Meta:
@@ -360,8 +383,11 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "category",
+            "veg_type",
             "base_price",
             "currency",
+            "weight_g",
             "ingredients",
             "portions",
             "customizations",
@@ -388,6 +414,9 @@ class MenuItemSerializer(serializers.ModelSerializer):
     def get_nutrition(self, obj):
         return NutritionFactsSerializer(self._base_quote(obj).nutrition).data
 
+    def get_weight_g(self, obj):
+        return format(self._base_quote(obj).weight_g, ".2f")
+
     def get_allergens(self, obj):
         return list(self._base_quote(obj).allergens)
 
@@ -400,6 +429,8 @@ class MenuItemManagementSerializer(serializers.ModelSerializer):
     )
     portions = MenuPortionSerializer(many=True, read_only=True)
     customizations = MenuCustomizationSerializer(many=True, read_only=True)
+    recipe_weight_g = serializers.SerializerMethodField()
+    estimated_ingredient_cost = serializers.SerializerMethodField()
 
     class Meta:
         model = MenuItem
@@ -407,14 +438,29 @@ class MenuItemManagementSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "category",
+            "veg_type",
             "base_price",
             "currency",
             "status",
+            "recipe_weight_g",
+            "estimated_ingredient_cost",
             "ingredients",
             "portions",
             "customizations",
         )
         read_only_fields = fields
+
+    def get_recipe_weight_g(self, obj):
+        return format(self._recipe_estimate(obj).weight_g, ".2f")
+
+    def get_estimated_ingredient_cost(self, obj):
+        return format(self._recipe_estimate(obj).ingredient_cost, ".2f")
+
+    def _recipe_estimate(self, obj):
+        if not hasattr(obj, "_recipe_estimate"):
+            obj._recipe_estimate = estimate_recipe_cost(menu_item=obj)
+        return obj._recipe_estimate
 
 
 class MealQuoteRequestSerializer(serializers.Serializer):
@@ -438,5 +484,6 @@ class NutritionFactsSerializer(serializers.Serializer):
 class MealQuoteResponseSerializer(serializers.Serializer):
     total_price = serializers.DecimalField(max_digits=16, decimal_places=2)
     currency = serializers.CharField(max_length=3)
+    weight_g = serializers.DecimalField(max_digits=16, decimal_places=2)
     nutrition = NutritionFactsSerializer()
     allergens = serializers.ListField(child=serializers.CharField())

@@ -43,7 +43,25 @@ menu items with verified recipe/customization ingredients appear in the public
 menu. `POST /api/v1/nutrition/menu-items/{id}/quote/` calculates the current
 database price, selected portion/customization nutrition, and allergens;
 client-supplied prices are ignored. Quotes do not include delivery, taxes, or
-checkout.
+checkout. Kitchen ingredient records accept `rate_per_kg`; menu management
+returns the recipe's estimated ingredient cost from ingredient rates and gram
+weights. This estimate is separate from the customer-facing menu price. Menu
+items can be categorized and marked vegetarian, vegan, egg, non-vegetarian, or
+unspecified. Quarter, half, and full portions can be represented with
+`MenuPortion` multipliers such as `0.25`, `0.50`, and `1.00`; selected quotes
+include the resulting weight.
+
+Authenticated customers can create orders with `POST /api/v1/orders/`, list
+their orders at `GET /api/v1/orders/`, retrieve one at
+`GET /api/v1/orders/{public_id}/`, and repeat one at
+`POST /api/v1/orders/{public_id}/repeat/`. Order creation snapshots the current
+menu price, nutrition, allergens, portion, and customization selections. Set
+`repeat_days` to create one scheduled order for each consecutive day (up to 30
+days); `scheduled_for` is the first delivery datetime and should include the
+India timezone offset. Orders are limited to one kitchen. COD orders are
+placed with payment due on delivery. Prepaid orders remain pending payment:
+no gateway is configured, so they are not marked paid or confirmed. Taxes and
+delivery charges are not included.
 
 The portal is available at <http://localhost:5173> and the Django API at
 <http://localhost:8000>. PostGIS data persists in a named volume. Stop the
@@ -102,6 +120,7 @@ Each business app keeps the same layer boundaries:
 - `tasks.py`: asynchronous work delegated to Celery.
 - `tests.py`: app-specific model, service, API, and permission tests.
 
-Accounts, gyms, and the nutrition catalog/quote foundation are implemented.
-Cart, checkout, subscriptions, payments, AI integration, media uploads, and
-other domains remain for later implementation phases.
+Accounts, gyms, nutrition catalog/quotes, and the initial order/repeat-order
+flow are implemented. Payment-gateway integration, automatic scheduled-order
+dispatch, subscriptions, AI integration, media uploads, and other domains
+remain for later implementation phases.
