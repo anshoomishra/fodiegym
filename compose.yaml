@@ -1,0 +1,37 @@
+services:
+  web:
+    build: .
+    command: python manage.py runserver 0.0.0.0:8000
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+      DB_NAME: ${POSTGRES_DB:-fodiegym}
+      DB_USER: ${POSTGRES_USER:-fodiegym}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-fodiegym}
+      DB_HOST: db
+      DB_PORT: "5432"
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fodiegym}
+      POSTGRES_USER: ${POSTGRES_USER:-fodiegym}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fodiegym}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
