@@ -18,6 +18,8 @@ export default function MenuSection({
   onAdd,
 }) {
   const [goal, setGoal] = useState("");
+  const [query, setQuery] = useState("");
+  const normalizedQuery = query.trim().toLowerCase();
   const visibleGroups = useMemo(
     () =>
       groups
@@ -27,30 +29,58 @@ export default function MenuSection({
             ? group.items.filter((item) => item.goal_category === goal)
             : group.items,
         }))
+        .map((group) => ({
+          ...group,
+          items: normalizedQuery
+            ? group.items.filter((item) => {
+                const searchableText = [
+                  item.name,
+                  item.description,
+                  item.category,
+                  item.goal_category,
+                  ...item.ingredients.map((ingredient) => ingredient.name),
+                ]
+                  .join(" ")
+                  .toLowerCase();
+                return searchableText.includes(normalizedQuery);
+              })
+            : group.items,
+        }))
         .filter((group) => group.items.length > 0),
-    [groups, goal],
+    [groups, goal, normalizedQuery],
   );
 
   return (
     <section id="menu" className="menu-section">
       <div className="section-heading">
         <div>
-          <p className="eyebrow">THE KANPUR MENU</p>
-          <h2>Choose your next meal</h2>
+          <p className="eyebrow">GOOD FOOD, BUILT AROUND YOU</p>
+          <h2>Find your feel-good meal</h2>
         </div>
         <span className="section-note">
           Price and nutrition are calculated from kitchen data.
         </span>
       </div>
-      <label className="field goal-filter">
-        Fitness goal
-        <select value={goal} onChange={(event) => setGoal(event.target.value)}>
-          <option value="">All goals</option>
-          {goalOptions.map(([value, label]) => (
-            <option value={value} key={value}>{label}</option>
-          ))}
-        </select>
-      </label>
+      <div className="menu-controls">
+        <label className="field search-field">
+          Search dishes or ingredients
+          <input
+            type="search"
+            placeholder="Try oats, paneer, weight loss…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <label className="field goal-filter">
+          Fitness goal
+          <select value={goal} onChange={(event) => setGoal(event.target.value)}>
+            <option value="">All goals</option>
+            {goalOptions.map(([value, label]) => (
+              <option value={value} key={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       {loading && <p className="muted">Loading kitchens and menus…</p>}
       {error && (
         <div className="notice error-notice">
@@ -66,7 +96,7 @@ export default function MenuSection({
       )}
       {!loading && !error && groups.length > 0 && visibleGroups.length === 0 && (
         <div className="empty-state">
-          <p>No published meals match this fitness goal.</p>
+          <p>No meals match those filters yet. Try another dish or fitness goal.</p>
         </div>
       )}
       {visibleGroups.map(({ kitchen, items }) => (

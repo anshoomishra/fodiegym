@@ -59,6 +59,14 @@ export default function MealCard({ kitchen, item, onAdd }) {
 
   return (
     <article className="menu-card">
+      <div
+        className={`meal-art meal-art-${item.goal_category}`}
+        aria-hidden="true"
+      >
+        <span>FODIEGYM KITCHEN</span>
+        <strong>Fresh fuel<br />for your day.</strong>
+        <i />
+      </div>
       <div className="menu-card-heading">
         <div>
           <p className="card-kicker">

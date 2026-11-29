@@ -78,7 +78,9 @@ confirmation windows with `ORDER_CANCELLATION_WINDOW_MINUTES` and
 confirmation.
 
 The portal is available at <http://localhost:5173> and the Django API at
-<http://localhost:8000>. PostGIS data persists in a named volume. Stop the
+<http://localhost:8000>. The portal separates meal discovery (`/menu`), cart and
+checkout (`/cart`), and order history (`/orders`) while preserving the cart
+during in-app navigation. PostGIS data persists in a named volume. Stop the
 services with `docker compose down`; to remove the local database data as well,
 run `docker compose down --volumes`. The credentials in `.env.example` are for
 local development only.

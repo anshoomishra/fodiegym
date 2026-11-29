@@ -18,6 +18,7 @@ export default function OrderHistory({
   previewingOrderId,
   onCancelOrder,
   cancellingOrderId,
+  onShop,
   notice,
 }) {
   const reviewingRepeat = Boolean(repeatPreview);
@@ -78,7 +79,12 @@ export default function OrderHistory({
       )}
       {orders.length === 0 ? (
         <div className="empty-state compact">
-          <p>Your placed orders will show here.</p>
+          <div className="empty-state-icon">↗</div>
+          <h3>Your next favourite is one good meal away.</h3>
+          <p>Placed orders, delivery plans, and billing details will appear here.</p>
+          <button className="button primary" onClick={onShop}>
+            Browse meals
+          </button>
         </div>
       ) : (
         <div className="orders-list">

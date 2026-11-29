@@ -41,6 +41,7 @@ function orderItems(cart) {
 }
 
 export default function App() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [menuGroups, setMenuGroups] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuError, setMenuError] = useState("");
@@ -79,6 +80,29 @@ export default function App() {
     [cart],
   );
   const activeKitchen = cart[0]?.kitchenName;
+  const page =
+    pathname === "/cart"
+      ? "cart"
+      : pathname === "/orders"
+        ? "orders"
+        : pathname === "/" || pathname === "/menu"
+          ? "menu"
+          : "not-found";
+  const cartCount = cart.reduce((total, line) => total + line.quantity, 0);
+
+  function navigate(path) {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setPathname(path);
+    setAuthOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function navigateFromLink(event, path) {
+    event.preventDefault();
+    navigate(path);
+  }
 
   async function loadMenu() {
     setMenuLoading(true);
@@ -118,6 +142,14 @@ export default function App() {
 
   useEffect(() => {
     loadMenu();
+  }, []);
+
+  useEffect(() => {
+    function syncPathname() {
+      setPathname(window.location.pathname);
+    }
+    window.addEventListener("popstate", syncPathname);
+    return () => window.removeEventListener("popstate", syncPathname);
   }, []);
 
   useEffect(() => {
@@ -355,6 +387,7 @@ export default function App() {
           : `${createdOrders.length} COD order(s) placed for ${formatMoney(checkoutPreview.schedule_total, checkoutPreview.currency)}. Cancel within 5 minutes or the orders will be confirmed.`;
       setNotice(successMessage);
       await loadOrders();
+      navigate("/orders");
     } catch (error) {
       setNotice(error.message);
       if (error.message.includes("bill changed")) setCheckoutPreview(null);
@@ -440,51 +473,257 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/">
-          <span className="brand-mark">F</span>
-          <span>FodieGym</span>
-        </a>
-        <nav>
-          <a href="#menu">Menu</a>
-          {accessToken && <a href="#orders">My orders</a>}
-        </nav>
-        <div className="account-actions">
-          {accessToken ? (
-            <>
-              <span className="account-email">{email}</span>
-              <button className="button quiet" onClick={logout}>Sign out</button>
-            </>
-          ) : (
-            <button
-              className="button quiet"
-              onClick={() => {
-                setAuthOpen((open) => !open);
-                setNotice("");
-              }}
+        <div className="nav-inner">
+          <a
+            className="brand"
+            href="/menu"
+            onClick={(event) => navigateFromLink(event, "/menu")}
+          >
+            <span className="brand-mark">F</span>
+            <span>Fodie<span>Gym</span></span>
+          </a>
+          <nav className="primary-nav" aria-label="Main navigation">
+            <a
+              className={page === "menu" ? "nav-link active" : "nav-link"}
+              href="/menu"
+              onClick={(event) => navigateFromLink(event, "/menu")}
             >
-              Sign in
-            </button>
-          )}
+              Meals
+            </a>
+            <a
+              className={page === "cart" ? "nav-link active cart-nav-link" : "nav-link cart-nav-link"}
+              href="/cart"
+              onClick={(event) => navigateFromLink(event, "/cart")}
+            >
+              Your bag <span className="cart-count">{cartCount}</span>
+            </a>
+            {accessToken && (
+              <a
+                className={page === "orders" ? "nav-link active" : "nav-link"}
+                href="/orders"
+                onClick={(event) => navigateFromLink(event, "/orders")}
+              >
+                My orders
+              </a>
+            )}
+          </nav>
+          <div className="account-actions">
+            {accessToken ? (
+              <>
+                <span className="account-email">{email}</span>
+                <button className="button account-button" onClick={logout}>
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <button
+                className="button account-button"
+                onClick={() => {
+                  setAuthOpen(true);
+                  setNotice("");
+                }}
+              >
+                Sign in
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
       <main className="page-content">
-        <section className="hero">
-          <div>
-            <p className="eyebrow">KANPUR · FRESHLY PREPARED</p>
-            <h1>Good food.<br /><span>Strong days.</span></h1>
-            <p className="description">
-              Explore fixed meals with verified nutrition and serving weight,
-              then schedule meals for today or the days ahead.
-            </p>
-            <a className="button primary hero-button" href="#menu">Explore the menu</a>
-          </div>
-          <div className="hero-stamp" aria-hidden="true">
-            <span>REAL</span><strong>FOOD</strong><span>REAL PROGRESS</span>
-          </div>
-        </section>
+        {page === "menu" && (
+          <>
+            <section className="hero">
+              <div className="hero-copy">
+                <p className="eyebrow">KANPUR · FRESHLY PREPARED</p>
+                <h1>Make good food <em>part of your routine.</em></h1>
+                <p className="description">
+                  Thoughtful meals, transparent nutrition, and easy scheduling.
+                  Find a dish that fits your day—and your goals.
+                </p>
+                <div className="hero-actions">
+                  <a className="button primary hero-button" href="#menu">
+                    Explore the menu <span aria-hidden="true">↓</span>
+                  </a>
+                  <span className="hero-assurance">Real ingredients. Clear prices.</span>
+                </div>
+                <div className="hero-proof">
+                  <span><strong>01</strong> Verified nutrition</span>
+                  <span><strong>02</strong> Made for your goals</span>
+                  <span><strong>03</strong> Easy meal planning</span>
+                </div>
+              </div>
+              <div className="hero-visual" aria-hidden="true">
+                <div className="hero-sun" />
+                <div className="hero-plate">
+                  <span className="plate-leaf leaf-one" />
+                  <span className="plate-leaf leaf-two" />
+                  <span className="plate-leaf leaf-three" />
+                  <span className="plate-seed seed-one" />
+                  <span className="plate-seed seed-two" />
+                  <span className="plate-seed seed-three" />
+                </div>
+                <div className="hero-sticker">
+                  <span>GOOD FOOD</span>
+                  <strong>GOOD<br />ENERGY</strong>
+                </div>
+              </div>
+            </section>
 
-        {authOpen && !accessToken && (
+            <div className="trust-strip" aria-label="FodieGym benefits">
+              <span>Nutrition you can understand</span>
+              <i />
+              <span>Prices before you confirm</span>
+              <i />
+              <span>Meals planned your way</span>
+            </div>
+
+            <MenuSection
+              groups={menuGroups}
+              loading={menuLoading}
+              error={menuError}
+              onRetry={loadMenu}
+              onAdd={addToCart}
+            />
+          </>
+        )}
+
+        {page === "cart" && (
+          <>
+            <section className="page-intro">
+              <div>
+                <p className="eyebrow">YOUR NEXT GOOD CHOICE</p>
+                <h1>Your picks,<br /><em>your plan.</em></h1>
+                <p>
+                  Set your delivery details and review every rupee before you
+                  place an order. Choose one meal or plan a run of daily meals.
+                </p>
+              </div>
+              <div className="intro-note">
+                <span className="intro-note-icon">01</span>
+                <strong>Clear, upfront billing</strong>
+                <span>Meal subtotal + GST. No surprises at checkout.</span>
+              </div>
+            </section>
+            <CartCheckout
+              cart={cart}
+              kitchenName={activeKitchen}
+              cartSubtotal={cartSubtotal}
+              cartSummary={cartSummary}
+              cartMessage={cartMessage}
+              address={address}
+              onAddressChange={(value) => {
+                setAddress(value);
+                setCheckoutPreview(null);
+              }}
+              scheduledFor={scheduledFor}
+              onScheduledForChange={(value) => {
+                setScheduledFor(value);
+                setCheckoutPreview(null);
+              }}
+              repeatDays={repeatDays}
+              onRepeatDaysChange={setDays}
+              paymentMethod={paymentMethod}
+              onPaymentMethodChange={(value) => {
+                setPaymentMethod(value);
+                setCheckoutPreview(null);
+              }}
+              onClear={clearCart}
+              onRemove={removeFromCart}
+              onQuantityChange={changeQuantity}
+              onReview={reviewNewOrder}
+              onConfirm={confirmNewOrder}
+              onCancelReview={() => setCheckoutPreview(null)}
+              onShop={() => navigate("/menu")}
+              preview={checkoutPreview}
+              previewBusy={previewBusy}
+              confirming={confirming}
+              signedIn={Boolean(accessToken)}
+              notice={notice}
+            />
+          </>
+        )}
+
+        {page === "orders" && (
+          <>
+            <section className="page-intro orders-intro">
+              <div>
+                <p className="eyebrow">YOUR FOOD JOURNEY</p>
+                <h1>Good choices,<br /><em>all in one place.</em></h1>
+                <p>
+                  Check upcoming deliveries, see your full billing details, or
+                  repeat a favourite meal with a fresh price review.
+                </p>
+              </div>
+              <div className="intro-note">
+                <span className="intro-note-icon">02</span>
+                <strong>Stay in control</strong>
+                <span>Track order status and cancel COD orders within five minutes.</span>
+              </div>
+            </section>
+            {accessToken ? (
+              <OrderHistory
+                orders={orders}
+                scheduledFor={scheduledFor}
+                onScheduledForChange={(value) => {
+                  setScheduledFor(value);
+                  setRepeatPreview(null);
+                }}
+                repeatDays={repeatDays}
+                onRepeatDaysChange={setDays}
+                paymentMethod={paymentMethod}
+                onPaymentMethodChange={(value) => {
+                  setPaymentMethod(value);
+                  setRepeatPreview(null);
+                }}
+                onRefresh={() => loadOrders().catch((error) => setNotice(error.message))}
+                onRepeat={reviewRepeatOrder}
+                repeatPreview={repeatPreview}
+                onConfirmRepeat={confirmRepeatOrder}
+                onCancelRepeat={() => setRepeatPreview(null)}
+                confirmingRepeat={confirmingRepeat}
+                previewingOrderId={previewingOrderId}
+                onCancelOrder={cancelOrder}
+                cancellingOrderId={cancellingOrderId}
+                onShop={() => navigate("/menu")}
+                notice={notice}
+              />
+            ) : (
+              <section className="sign-in-prompt">
+                <div className="prompt-mark">F</div>
+                <p className="eyebrow">MEMBER SPACE</p>
+                <h2>Your orders are waiting here.</h2>
+                <p>Sign in to see deliveries, repeat meals, and manage your orders.</p>
+                <button
+                  className="button primary"
+                  onClick={() => setAuthOpen(true)}
+                >
+                  Sign in to continue
+                </button>
+              </section>
+            )}
+          </>
+        )}
+
+        {page === "not-found" && (
+          <section className="sign-in-prompt">
+            <p className="eyebrow">PAGE NOT FOUND</p>
+            <h1>Let’s find you something good.</h1>
+            <button className="button primary" onClick={() => navigate("/menu")}>
+              Browse meals
+            </button>
+          </section>
+        )}
+      </main>
+
+      {authOpen && !accessToken && (
+        <div
+          className="auth-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setAuthOpen(false);
+          }}
+        >
           <AuthPanel
             initialEmail={email}
             onClose={() => setAuthOpen(false)}
@@ -495,85 +734,16 @@ export default function App() {
               setNotice("");
             }}
           />
-        )}
+        </div>
+      )}
 
-        <MenuSection
-          groups={menuGroups}
-          loading={menuLoading}
-          error={menuError}
-          onRetry={loadMenu}
-          onAdd={addToCart}
-        />
-
-        <CartCheckout
-          cart={cart}
-          kitchenName={activeKitchen}
-          cartSubtotal={cartSubtotal}
-          cartSummary={cartSummary}
-          cartMessage={cartMessage}
-          address={address}
-          onAddressChange={(value) => {
-            setAddress(value);
-            setCheckoutPreview(null);
-          }}
-          scheduledFor={scheduledFor}
-          onScheduledForChange={(value) => {
-            setScheduledFor(value);
-            setCheckoutPreview(null);
-          }}
-          repeatDays={repeatDays}
-          onRepeatDaysChange={setDays}
-          paymentMethod={paymentMethod}
-          onPaymentMethodChange={(value) => {
-            setPaymentMethod(value);
-            setCheckoutPreview(null);
-          }}
-          onClear={clearCart}
-          onRemove={removeFromCart}
-          onQuantityChange={changeQuantity}
-          onReview={reviewNewOrder}
-          onConfirm={confirmNewOrder}
-          onCancelReview={() => setCheckoutPreview(null)}
-          preview={checkoutPreview}
-          previewBusy={previewBusy}
-          confirming={confirming}
-          signedIn={Boolean(accessToken)}
-          notice={notice}
-        />
-
-        {accessToken && (
-          <OrderHistory
-            orders={orders}
-            scheduledFor={scheduledFor}
-            onScheduledForChange={(value) => {
-              setScheduledFor(value);
-              setRepeatPreview(null);
-            }}
-            repeatDays={repeatDays}
-            onRepeatDaysChange={setDays}
-            paymentMethod={paymentMethod}
-            onPaymentMethodChange={(value) => {
-              setPaymentMethod(value);
-              setRepeatPreview(null);
-            }}
-            onRefresh={() => loadOrders().catch((error) => setNotice(error.message))}
-            onRepeat={reviewRepeatOrder}
-            repeatPreview={repeatPreview}
-            onConfirmRepeat={confirmRepeatOrder}
-            onCancelRepeat={() => setRepeatPreview(null)}
-            confirmingRepeat={confirmingRepeat}
-            previewingOrderId={previewingOrderId}
-            onCancelOrder={cancelOrder}
-            cancellingOrderId={cancellingOrderId}
-            notice={cart.length === 0 ? notice : ""}
-          />
-        )}
-      </main>
-
-      <footer>
-        <span>FodieGym · Kanpur</span>
+      <footer className="site-footer">
+        <a className="footer-brand" href="/menu" onClick={(event) => navigateFromLink(event, "/menu")}>
+          FodieGym
+        </a>
+        <span>Good food for stronger, brighter days · Kanpur</span>
         <a href="http://localhost:8000/healthz/" target="_blank" rel="noreferrer">
-          API status
+          Service status
         </a>
       </footer>
     </div>

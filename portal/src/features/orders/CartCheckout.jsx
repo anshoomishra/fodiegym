@@ -21,6 +21,7 @@ export default function CartCheckout({
   onReview,
   onConfirm,
   onCancelReview,
+  onShop,
   preview,
   previewBusy,
   confirming,
@@ -45,7 +46,12 @@ export default function CartCheckout({
       {cartMessage && <p className="error-text">{cartMessage}</p>}
       {cart.length === 0 ? (
         <div className="empty-state compact">
-          <p>Your cart is ready when you are. Add dishes from one kitchen to begin.</p>
+          <div className="empty-state-icon">+</div>
+          <h3>Your bag is taking a breather.</h3>
+          <p>Find a meal you love and we’ll help you plan the rest.</p>
+          <button className="button primary" onClick={onShop}>
+            Explore the menu
+          </button>
         </div>
       ) : (
         <div className="checkout-grid">
