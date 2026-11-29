@@ -13,6 +13,7 @@ from .models import (
     MenuPortion,
 )
 from .services import (
+    calculate_meal_price,
     create_ingredient,
     create_kitchen,
     create_menu_item,
@@ -217,6 +218,13 @@ class MenuPortionInputSerializer(serializers.Serializer):
         decimal_places=2,
         min_value=Decimal("0.01"),
     )
+    bowl_weight_g = serializers.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        required=False,
+        allow_null=True,
+    )
     price_delta = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -269,6 +277,17 @@ class MenuItemCreateSerializer(serializers.Serializer):
     veg_type = serializers.ChoiceField(
         choices=MenuItem.VegType.choices,
         default=MenuItem.VegType.UNSPECIFIED,
+    )
+    goal_category = serializers.ChoiceField(
+        choices=MenuItem.GoalCategory.choices,
+        default=MenuItem.GoalCategory.GENERAL_FITNESS,
+    )
+    bowl_weight_g = serializers.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        required=False,
+        allow_null=True,
     )
     base_price = serializers.DecimalField(
         max_digits=10,
@@ -342,7 +361,7 @@ class MenuItemCreateSerializer(serializers.Serializer):
 class MenuPortionSerializer(serializers.ModelSerializer):
     class Meta:
         model = MenuPortion
-        fields = ("id", "name", "multiplier", "price_delta")
+        fields = ("id", "name", "multiplier", "bowl_weight_g", "price_delta")
         read_only_fields = fields
 
 
@@ -375,6 +394,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
     customizations = serializers.SerializerMethodField()
     nutrition = serializers.SerializerMethodField()
     weight_g = serializers.SerializerMethodField()
+    weight_is_estimated = serializers.SerializerMethodField()
     allergens = serializers.SerializerMethodField()
 
     class Meta:
@@ -385,9 +405,11 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "description",
             "category",
             "veg_type",
+            "goal_category",
             "base_price",
             "currency",
             "weight_g",
+            "weight_is_estimated",
             "ingredients",
             "portions",
             "customizations",
@@ -417,6 +439,9 @@ class MenuItemSerializer(serializers.ModelSerializer):
     def get_weight_g(self, obj):
         return format(self._base_quote(obj).weight_g, ".2f")
 
+    def get_weight_is_estimated(self, obj):
+        return self._base_quote(obj).weight_is_estimated
+
     def get_allergens(self, obj):
         return list(self._base_quote(obj).allergens)
 
@@ -440,6 +465,8 @@ class MenuItemManagementSerializer(serializers.ModelSerializer):
             "description",
             "category",
             "veg_type",
+            "goal_category",
+            "bowl_weight_g",
             "base_price",
             "currency",
             "status",
@@ -485,5 +512,6 @@ class MealQuoteResponseSerializer(serializers.Serializer):
     total_price = serializers.DecimalField(max_digits=16, decimal_places=2)
     currency = serializers.CharField(max_length=3)
     weight_g = serializers.DecimalField(max_digits=16, decimal_places=2)
+    weight_is_estimated = serializers.BooleanField()
     nutrition = NutritionFactsSerializer()
     allergens = serializers.ListField(child=serializers.CharField())

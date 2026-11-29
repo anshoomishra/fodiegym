@@ -47,21 +47,35 @@ checkout. Kitchen ingredient records accept `rate_per_kg`; menu management
 returns the recipe's estimated ingredient cost from ingredient rates and gram
 weights. This estimate is separate from the customer-facing menu price. Menu
 items can be categorized and marked vegetarian, vegan, egg, non-vegetarian, or
-unspecified. Quarter, half, and full portions can be represented with
-`MenuPortion` multipliers such as `0.25`, `0.50`, and `1.00`; selected quotes
-include the resulting weight.
+unspecified, and assigned a fitness goal such as weight gain, weight loss,
+maintenance, muscle building, or general fitness. Kitchens can enter an actual
+base bowl weight with `bowl_weight_g` and override it per `MenuPortion`; if no
+serving weight is entered, quotes show the scaled recipe ingredient weight as an
+estimate. The recipe-weight and ingredient-cost estimates use ingredient gram
+weights before cooking, not cooked net weight. The member portal presents fixed
+recipes with ingredient details and supports fitness-goal filtering, portion
+selection, checkout, scheduling, COD/prepaid choice, and repeat ordering.
 
 Authenticated customers can create orders with `POST /api/v1/orders/`, list
 their orders at `GET /api/v1/orders/`, retrieve one at
 `GET /api/v1/orders/{public_id}/`, and repeat one at
-`POST /api/v1/orders/{public_id}/repeat/`. Order creation snapshots the current
-menu price, nutrition, allergens, portion, and customization selections. Set
-`repeat_days` to create one scheduled order for each consecutive day (up to 30
-days); `scheduled_for` is the first delivery datetime and should include the
-India timezone offset. Orders are limited to one kitchen. COD orders are
-placed with payment due on delivery. Prepaid orders remain pending payment:
-no gateway is configured, so they are not marked paid or confirmed. Taxes and
-delivery charges are not included.
+`POST /api/v1/orders/{public_id}/repeat/`. Signed-in carts persist in the
+database at `/api/v1/orders/cart/`; cart, new-order, and repeat-order previews
+show the server-calculated bill before the customer confirms. Order creation
+snapshots the current menu price, nutrition, allergens, portion, and
+customization selections. Set `repeat_days` to create one scheduled order for
+each consecutive day (up to 30 days); `scheduled_for` is the first delivery
+datetime and should include the India timezone offset. Orders are limited to
+one kitchen. GST is added to the menu subtotal at the configured
+`GST_RATE_PERCENT` (5% by default) and the rate and amount are snapshotted on
+each order; delivery charges are not included. COD orders are placed with
+payment due on delivery and can be cancelled during the configured five-minute
+window, after which a Celery task confirms them automatically. Prepaid orders
+remain pending payment and are not confirmed until a gateway verifies payment;
+no payment gateway is configured yet. Configure the cancellation and COD
+confirmation windows with `ORDER_CANCELLATION_WINDOW_MINUTES` and
+`ORDER_AUTO_CONFIRM_MINUTES`, and keep the worker running for automatic
+confirmation.
 
 The portal is available at <http://localhost:5173> and the Django API at
 <http://localhost:8000>. PostGIS data persists in a named volume. Stop the

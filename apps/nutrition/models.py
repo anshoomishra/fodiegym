@@ -164,6 +164,13 @@ class MenuItem(models.Model):
         NON_VEGETARIAN = "non_vegetarian", "Non-vegetarian"
         UNSPECIFIED = "unspecified", "Unspecified"
 
+    class GoalCategory(models.TextChoices):
+        WEIGHT_GAIN = "weight_gain", "Weight gain"
+        WEIGHT_LOSS = "weight_loss", "Weight loss"
+        WEIGHT_MAINTENANCE = "weight_maintenance", "Weight maintenance"
+        MUSCLE_BUILDING = "muscle_building", "Muscle building"
+        GENERAL_FITNESS = "general_fitness", "General fitness"
+
     kitchen = models.ForeignKey(
         Kitchen,
         on_delete=models.CASCADE,
@@ -180,6 +187,18 @@ class MenuItem(models.Model):
         max_length=16,
         choices=VegType.choices,
         default=VegType.UNSPECIFIED,
+    )
+    goal_category = models.CharField(
+        max_length=24,
+        choices=GoalCategory.choices,
+        default=GoalCategory.GENERAL_FITNESS,
+    )
+    bowl_weight_g = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.01)],
     )
     base_price = models.DecimalField(
         max_digits=10,
@@ -264,6 +283,13 @@ class MenuPortion(models.Model):
     multiplier = models.DecimalField(
         max_digits=5,
         decimal_places=2,
+        validators=[MinValueValidator(0.01)],
+    )
+    bowl_weight_g = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
         validators=[MinValueValidator(0.01)],
     )
     price_delta = models.DecimalField(

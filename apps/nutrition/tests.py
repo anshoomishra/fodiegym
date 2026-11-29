@@ -161,6 +161,8 @@ def test_partner_can_create_unverified_ingredients_and_draft_menu_items():
             "name": "Oat bowl",
             "category": MenuItem.Category.LUNCH,
             "veg_type": MenuItem.VegType.VEGAN,
+            "goal_category": MenuItem.GoalCategory.WEIGHT_LOSS,
+            "bowl_weight_g": "350.00",
             "base_price": "120.00",
             "ingredients": [
                 {
@@ -178,6 +180,8 @@ def test_partner_can_create_unverified_ingredients_and_draft_menu_items():
     assert item_response.data["status"] == MenuItem.Status.DRAFT
     assert item_response.data["category"] == MenuItem.Category.LUNCH
     assert item_response.data["veg_type"] == MenuItem.VegType.VEGAN
+    assert item_response.data["goal_category"] == MenuItem.GoalCategory.WEIGHT_LOSS
+    assert item_response.data["bowl_weight_g"] == "350.00"
     assert item_response.data["recipe_weight_g"] == "100.00"
     assert item_response.data["estimated_ingredient_cost"] == "10.00"
 
@@ -202,6 +206,7 @@ def test_meal_quote_calculates_price_and_nutrition_from_verified_data():
     assert quote.total_price == Decimal("250.00")
     assert quote.currency == "INR"
     assert quote.weight_g == Decimal("375.00")
+    assert quote.weight_is_estimated is True
     assert quote.ingredient_cost == Decimal("150.00")
     assert quote.nutrition["calories_kcal"] == Decimal("795.00")
     assert quote.nutrition["protein_g"] == Decimal("111.75")
@@ -220,6 +225,30 @@ def test_meal_quote_calculates_price_and_nutrition_from_verified_data():
     assert half_quote.total_price == Decimal("100.00")
     assert half_quote.weight_g == Decimal("100.00")
     assert half_quote.ingredient_cost == Decimal("30.00")
+
+
+def test_menu_and_portion_can_publish_explicit_bowl_weights():
+    owner = make_owner()
+    _, item, _, _ = make_published_item(owner)
+    item.bowl_weight_g = Decimal("320.00")
+    item.save(update_fields=("bowl_weight_g",))
+    portion = MenuPortion.objects.create(
+        menu_item=item,
+        name="Full bowl",
+        multiplier=Decimal("1.00"),
+        bowl_weight_g=Decimal("350.00"),
+    )
+
+    base_quote = calculate_meal_price(menu_item=item)
+    portion_quote = calculate_meal_price(
+        menu_item=item,
+        portion_id=portion.pk,
+    )
+
+    assert base_quote.weight_g == Decimal("320.00")
+    assert base_quote.weight_is_estimated is False
+    assert portion_quote.weight_g == Decimal("350.00")
+    assert portion_quote.weight_is_estimated is False
 
 
 def test_public_menu_excludes_unverified_available_customizations():
@@ -241,6 +270,27 @@ def test_public_menu_excludes_unverified_available_customizations():
 
     assert response.status_code == 200
     assert item.id not in [menu_item["id"] for menu_item in menu_items]
+
+
+def test_public_menu_serializes_verified_nutrition_and_serving_details():
+    owner = make_owner()
+    kitchen, item, _, _ = make_published_item(owner)
+    item.goal_category = MenuItem.GoalCategory.WEIGHT_LOSS
+    item.bowl_weight_g = Decimal("280.00")
+    item.save(update_fields=("goal_category", "bowl_weight_g"))
+
+    response = APIClient().get(
+        f"/api/v1/nutrition/kitchens/{kitchen.id}/menu/",
+    )
+
+    assert response.status_code == 200
+    result = response.data["results"][0]
+    assert result["id"] == item.id
+    assert result["goal_category"] == MenuItem.GoalCategory.WEIGHT_LOSS
+    assert result["weight_g"] == "280.00"
+    assert result["weight_is_estimated"] is False
+    assert result["ingredients"][0]["amount_g"] == "200.00"
+    assert result["nutrition"]["calories_kcal"] == "330.00"
 
 
 def test_unverified_ingredients_cannot_be_published_or_quoted():
@@ -326,4 +376,5 @@ def test_quote_api_uses_database_price_instead_of_client_price():
     assert response.status_code == 200
     assert response.data["total_price"] == "250.00"
     assert response.data["weight_g"] == "375.00"
+    assert response.data["weight_is_estimated"] is True
     assert response.data["nutrition"]["calories_kcal"] == "795.00"

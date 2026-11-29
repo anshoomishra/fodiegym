@@ -43,6 +43,7 @@ class MealQuote:
     total_price: Decimal
     currency: str
     weight_g: Decimal
+    weight_is_estimated: bool
     ingredient_cost: Decimal
     nutrition: dict
     allergens: tuple
@@ -262,6 +263,7 @@ def calculate_meal_price(*, menu_item, portion_id=None, customization_ids=()):
     if portion_id is None:
         multiplier = Decimal("1.00")
         portion_price = ZERO
+        specified_weight = menu_item.bowl_weight_g
     else:
         try:
             portion = MenuPortion.objects.get(
@@ -273,6 +275,9 @@ def calculate_meal_price(*, menu_item, portion_id=None, customization_ids=()):
             raise ValidationError("The selected portion is not available.") from exc
         multiplier = portion.multiplier
         portion_price = portion.price_delta
+        specified_weight = portion.bowl_weight_g
+        if specified_weight is None and menu_item.bowl_weight_g is not None:
+            specified_weight = menu_item.bowl_weight_g * multiplier
 
     requested_ids = list(customization_ids)
     if len(requested_ids) != len(set(requested_ids)):
@@ -390,7 +395,10 @@ def calculate_meal_price(*, menu_item, portion_id=None, customization_ids=()):
     return MealQuote(
         total_price=total_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
         currency=menu_item.currency,
-        weight_g=weight_g.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        weight_g=(
+            specified_weight if specified_weight is not None else weight_g
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        weight_is_estimated=specified_weight is None,
         ingredient_cost=ingredient_cost.quantize(
             Decimal("0.01"),
             rounding=ROUND_HALF_UP,

@@ -1,0 +1,12 @@
+User should be able to see menu items
+User should be able to put orders
+User should be able to repeat orders
+User should be order for next d days continues
+User should be capable to schedule
+prepaid or COD possible
+One dish will have mutiple ingradients
+Dishes and its prices will be shown to User
+Dishes will have nutrition info shown to User
+Dishes will have weight
+Dishesh will have category, veg type, quarter, half or full 
+There should be capabilty to calculate price if ingradients are provided with rate and weight, If I am preparing some dish then its cost should be calculated based on its weight

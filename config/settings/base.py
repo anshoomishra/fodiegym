@@ -1,5 +1,6 @@
 import os
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -94,6 +95,22 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+
+try:
+    GST_RATE_PERCENT = Decimal(os.environ.get("GST_RATE_PERCENT", "5.00"))
+    ORDER_CANCELLATION_WINDOW_MINUTES = int(
+        os.environ.get("ORDER_CANCELLATION_WINDOW_MINUTES", "5")
+    )
+    ORDER_AUTO_CONFIRM_MINUTES = int(
+        os.environ.get("ORDER_AUTO_CONFIRM_MINUTES", "5")
+    )
+except (InvalidOperation, ValueError) as exc:
+    raise ImproperlyConfigured("Order tax and timing settings must be numeric.") from exc
+
+if not GST_RATE_PERCENT.is_finite() or not Decimal("0") <= GST_RATE_PERCENT <= Decimal("100"):
+    raise ImproperlyConfigured("GST_RATE_PERCENT must be between 0 and 100.")
+if ORDER_CANCELLATION_WINDOW_MINUTES < 1 or ORDER_AUTO_CONFIRM_MINUTES < 1:
+    raise ImproperlyConfigured("Order timing settings must be at least one minute.")
 
 AUTH_USER_MODEL = "accounts.User"
 
