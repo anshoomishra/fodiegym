@@ -22,7 +22,22 @@ class UserAdmin(DjangoUserAdmin):
     add_form = AccountCreationForm
     form = AccountChangeForm
     ordering = ("email",)
-    list_display = ("email", "first_name", "last_name", "is_staff", "is_active")
+    list_display = (
+        "email",
+        "first_name",
+        "last_name",
+        "phone_number",
+        "is_active",
+        "is_staff",
+        "is_superuser",
+        "date_joined",
+    )
+    list_filter = ("is_active", "is_staff", "is_superuser", "groups")
+    list_editable = ("is_active", "is_staff")
+    date_hierarchy = "date_joined"
+    list_per_page = 50
+    search_fields = ("email", "first_name", "last_name", "phone_number")
+    show_full_result_count = False
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Personal info", {"fields": ("first_name", "last_name", "phone_number")}),
@@ -49,4 +64,3 @@ class UserAdmin(DjangoUserAdmin):
             },
         ),
     )
-    search_fields = ("email", "first_name", "last_name")

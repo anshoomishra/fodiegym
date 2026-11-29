@@ -77,6 +77,15 @@ confirmation windows with `ORDER_CANCELLATION_WINDOW_MINUTES` and
 `ORDER_AUTO_CONFIRM_MINUTES`, and keep the worker running for automatic
 confirmation.
 
+All concrete models in the accounts, gyms, nutrition, and orders apps are
+available in Django admin. Admin lists support filtering and search, and related
+gym facilities/services, menu recipes/portions/customizations, and order items
+can be managed or inspected from their parent records. Staff can verify
+ingredient nutrition and publish or archive menu items with the corresponding
+admin actions. Order item and bill snapshots are read-only; order status and
+payment status are manageable, but unpaid prepaid orders cannot be advanced to
+confirmed or later states.
+
 The portal is available at <http://localhost:5173> and the Django API at
 <http://localhost:8000>. The portal separates meal discovery (`/menu`), cart and
 checkout (`/cart`), and order history (`/orders`) while preserving the cart
