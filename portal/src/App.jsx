@@ -4,6 +4,7 @@ import { apiRequest, listFromPage } from "./api/client.js";
 import AuthPanel from "./features/auth/AuthPanel.jsx";
 import MenuSection from "./features/menu/MenuSection.jsx";
 import CartCheckout from "./features/orders/CartCheckout.jsx";
+import FitnessHub from "./features/fitness/FitnessHub.jsx";
 import OrderHistory from "./features/orders/OrderHistory.jsx";
 import { formatMoney, localDateTimeValue } from "./utils/format.js";
 
@@ -81,13 +82,13 @@ export default function App() {
   );
   const activeKitchen = cart[0]?.kitchenName;
   const page =
-    pathname === "/cart"
-      ? "cart"
-      : pathname === "/orders"
-        ? "orders"
-        : pathname === "/" || pathname === "/menu"
-          ? "menu"
-          : "not-found";
+    {
+      "/": "menu",
+      "/menu": "menu",
+      "/cart": "cart",
+      "/orders": "orders",
+      "/fitness": "fitness",
+    }[pathname] ?? "not-found";
   const cartCount = cart.reduce((total, line) => total + line.quantity, 0);
 
   function navigate(path) {
@@ -491,6 +492,13 @@ export default function App() {
               Meals
             </a>
             <a
+              className={page === "fitness" ? "nav-link active" : "nav-link"}
+              href="/fitness"
+              onClick={(event) => navigateFromLink(event, "/fitness")}
+            >
+              Fitness
+            </a>
+            <a
               className={page === "cart" ? "nav-link active cart-nav-link" : "nav-link cart-nav-link"}
               href="/cart"
               onClick={(event) => navigateFromLink(event, "/cart")}
@@ -703,6 +711,13 @@ export default function App() {
               </section>
             )}
           </>
+        )}
+
+        {page === "fitness" && (
+          <FitnessHub
+            signedIn={Boolean(accessToken)}
+            onSignIn={() => setAuthOpen(true)}
+          />
         )}
 
         {page === "not-found" && (

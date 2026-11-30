@@ -77,22 +77,63 @@ confirmation windows with `ORDER_CANCELLATION_WINDOW_MINUTES` and
 `ORDER_AUTO_CONFIRM_MINUTES`, and keep the worker running for automatic
 confirmation.
 
-All concrete models in the accounts, gyms, nutrition, and orders apps are
-available in Django admin. Admin lists support filtering and search, and related
-gym facilities/services, menu recipes/portions/customizations, and order items
-can be managed or inspected from their parent records. Staff can verify
-ingredient nutrition and publish or archive menu items with the corresponding
-admin actions. Order item and bill snapshots are read-only; order status and
-payment status are manageable, but unpaid prepaid orders cannot be advanced to
-confirmed or later states.
+## Fitness programs and Gym Buddies
+
+Published trainer-led programs are listed at `GET /api/v1/fitness/programs/`.
+Active gym owners and trainers can create a program with
+`POST /api/v1/fitness/programs/`, including its goal, duration, optional fee,
+participant limit, and coach-authored seven-day schedule. Members enroll with
+`POST /api/v1/fitness/programs/{id}/enroll/`. Free enrollments start
+immediately; paid enrollments remain pending until an assigned trainer, gym
+owner, or administrator records payment. Trainers can confirm payment at
+`POST /api/v1/fitness/trainer/enrollments/{id}/confirm-payment/`. No fitness
+payment gateway is configured.
+
+Members can view their enrollments at `GET /api/v1/fitness/enrollments/`, submit
+one daily workout and meal-adherence check-in at
+`POST /api/v1/fitness/enrollments/{id}/check-ins/`, record optional body
+measurements at `POST /api/v1/fitness/enrollments/{id}/measurements/`, and
+retrieve history with `GET` on those same subresources. Workout entries support
+sets, repetitions, duration, and optional weight. Meal logs may reference a
+menu item or use a member-entered meal name; free-text meal logs do not have
+nutrition values.
+
+`GET /api/v1/fitness/enrollments/{id}/schedule/` prepares the next day from the
+trainer-authored weekly schedule. It adds a short note based on the previous
+day's recorded exercise and meal adherence; it does not change trainer-set
+targets, invent nutrition facts, or provide medical advice. If the trainer has
+not defined a schedule day, the API reports that instead of inventing one.
+
+Buddy invitations use `POST /api/v1/fitness/buddies/`; the invited member can
+accept or decline at `/api/v1/fitness/buddies/{id}/accept/` or
+`/decline/`. Accepted buddies see no progress by default. A member can
+independently opt in to share their program goal and seven-day check-in count
+with `PATCH /api/v1/fitness/buddies/{id}/sharing/`; the corresponding
+`/summary/` endpoint never includes meal logs or body measurements. Assigned
+trainers and gym owners can inspect program member check-ins and measurements
+through `/api/v1/fitness/trainer/enrollments/{id}/check-ins/` and
+`/measurements/`. Members can use the feature in the portal at `/fitness`.
+The current local Compose database also contains a clearly labeled demo gym,
+a free muscle-building program, and a paid test program for trying both
+enrollment paths; these records are local test data, not production fixtures.
+
+All concrete models in the accounts, gyms, fitness, nutrition, and orders apps
+are available in Django admin. Admin lists support filtering and search, and
+related gym facilities/services, program schedules and exercise targets, menu
+recipes/portions/customizations, and order items can be managed or inspected
+from their parent records. Staff can verify ingredient nutrition and publish
+or archive menu items with the corresponding admin actions. Fitness payment
+confirmation is available as an enrollment admin action. Order item and bill
+snapshots are read-only; order status and payment status are manageable, but
+unpaid prepaid orders cannot be advanced to confirmed or later states.
 
 The portal is available at <http://localhost:5173> and the Django API at
 <http://localhost:8000>. The portal separates meal discovery (`/menu`), cart and
-checkout (`/cart`), and order history (`/orders`) while preserving the cart
-during in-app navigation. PostGIS data persists in a named volume. Stop the
-services with `docker compose down`; to remove the local database data as well,
-run `docker compose down --volumes`. The credentials in `.env.example` are for
-local development only.
+checkout (`/cart`), order history (`/orders`), and training (`/fitness`) while
+preserving the cart during in-app navigation. PostGIS data persists in a named
+volume. Stop the services with `docker compose down`; to remove the local
+database data as well, run `docker compose down --volumes`. The credentials in
+`.env.example` are for local development only.
 
 ## Production images
 
