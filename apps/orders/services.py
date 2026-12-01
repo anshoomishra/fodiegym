@@ -513,12 +513,26 @@ def confirm_order(*, public_id):
 
 @transaction.atomic
 def cancel_order(*, user, public_id):
-    order = Order.objects.select_for_update().filter(
+    order = Order.objects.filter(
         user=user,
         public_id=public_id,
     ).first()
     if order is None:
         return None, False
+    schedule = None
+    if (
+        order.payment_method == Order.PaymentMethod.PREPAID
+        and order.status == Order.Status.PENDING_PAYMENT
+        and order.repeat_group
+    ):
+        schedule = list(
+            Order.objects.select_for_update()
+            .filter(user=user, repeat_group=order.repeat_group)
+            .order_by("pk")
+        )
+        order = next(item for item in schedule if item.pk == order.pk)
+    else:
+        order = Order.objects.select_for_update().get(pk=order.pk)
     if not order_can_be_cancelled(order):
         if (
             order.status == Order.Status.PLACED
@@ -536,14 +550,7 @@ def cancel_order(*, user, public_id):
     ):
         from apps.payments.models import OrderPaymentAttempt
 
-        if order.repeat_group:
-            schedule = list(
-                Order.objects.select_for_update()
-                .filter(user=user, repeat_group=order.repeat_group)
-                .order_by("pk")
-            )
-        else:
-            schedule = [order]
+        schedule = schedule or [order]
         schedule_ids = [item.pk for item in schedule]
         Order.objects.filter(pk__in=schedule_ids).update(
             status=Order.Status.CANCELLED,
@@ -551,10 +558,13 @@ def cancel_order(*, user, public_id):
             cancelled_at=now,
             updated_at=now,
         )
+        attempt_ids = OrderPaymentAttempt.objects.filter(
+            orders__in=schedule,
+            status=OrderPaymentAttempt.Status.CREATED,
+        ).values_list("pk", flat=True).distinct()
         (
             OrderPaymentAttempt.objects.select_for_update()
-            .filter(orders__in=schedule, status=OrderPaymentAttempt.Status.CREATED)
-            .distinct()
+            .filter(pk__in=attempt_ids)
             .update(
                 status=OrderPaymentAttempt.Status.CANCELLED,
                 updated_at=now,

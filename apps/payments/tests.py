@@ -585,3 +585,21 @@ def test_paid_order_cancellation_requests_and_records_partial_refund(monkeypatch
     assert gateway.call_args.kwargs["headers"] == {
         "X-Refund-Idempotency": str(refund.idempotency_key),
     }
+
+    refund_event = {
+        "event": "refund.created",
+        "payload": {
+            "refund": {
+                "entity": {
+                    "id": "rfnd_meal_partial",
+                    "receipt": str(refund.idempotency_key),
+                    "payment_id": "pay_paid_schedule",
+                    "amount": 25200,
+                    "status": "created",
+                }
+            }
+        },
+    }
+    assert process_razorpay_webhook_event(payload=refund_event) is True
+    refund.refresh_from_db()
+    assert refund.status == OrderRefund.Status.PROCESSED

@@ -12,7 +12,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.orders.models import Order
-from apps.orders.serializers import OrderSerializer
 from .exceptions import (
     PaymentProviderErrorAPIException,
     PaymentProviderUnavailableAPIException,
@@ -90,10 +89,7 @@ class OrderPaymentVerificationView(APIView):
 
         response_data = {
             "payment_status": attempt.status,
-            "orders": OrderSerializer(
-                attempt.orders.order_by("scheduled_for"),
-                many=True,
-            ).data,
+            "orders": attempt.orders.order_by("scheduled_for"),
         }
         return Response(
             OrderPaymentVerificationResultSerializer(response_data).data,

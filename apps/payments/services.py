@@ -322,15 +322,17 @@ def create_order_payment_order(*, order, member):
 
 @transaction.atomic
 def _record_captured_order_payment(*, attempt, payment_id):
+    order_ids = list(attempt.orders.values_list("pk", flat=True))
+    orders = list(
+        Order.objects.select_for_update()
+        .filter(pk__in=order_ids)
+        .order_by("pk")
+    )
     attempt = OrderPaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
     if attempt.razorpay_payment_id == payment_id:
         return attempt
     if attempt.razorpay_payment_id:
         raise ValidationError("A different payment is already recorded for this order.")
-
-    orders = list(
-        attempt.orders.select_for_update().order_by("pk")
-    )
     if not orders:
         raise ValidationError("The payment order has no associated food orders.")
 
@@ -380,6 +382,21 @@ def _record_captured_order_payment(*, attempt, payment_id):
 
 
 @transaction.atomic
+def _record_failed_order_payment(*, attempt):
+    order_ids = list(attempt.orders.values_list("pk", flat=True))
+    list(
+        Order.objects.select_for_update()
+        .filter(pk__in=order_ids)
+        .order_by("pk")
+    )
+    attempt = OrderPaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
+    if attempt.status == OrderPaymentAttempt.Status.CREATED:
+        attempt.status = OrderPaymentAttempt.Status.FAILED
+        attempt.save(update_fields=("status", "updated_at"))
+    return attempt
+
+
+@transaction.atomic
 def verify_order_payment(
     *,
     order_public_id,
@@ -389,18 +406,22 @@ def verify_order_payment(
     signature,
 ):
     attempt = (
-        OrderPaymentAttempt.objects.select_for_update()
-        .filter(
+        OrderPaymentAttempt.objects.filter(
             orders__public_id=order_public_id,
             orders__user=member,
             razorpay_order_id=order_id,
         )
-        .distinct()
         .first()
     )
     if attempt is None:
         raise ValidationError("No matching payment order was found for this order.")
 
+    list(
+        Order.objects.select_for_update()
+        .filter(payment_attempts=attempt)
+        .order_by("pk")
+    )
+    attempt = OrderPaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
     _verify_checkout_signature(
         order_id=order_id,
         payment_id=payment_id,
@@ -426,12 +447,19 @@ def verify_order_payment(
 
 @transaction.atomic
 def queue_order_refund(*, payment_attempt, orders, amount_paise):
+    order_ids = {order.pk for order in orders}
+    locked_orders = list(
+        Order.objects.select_for_update()
+        .filter(pk__in=order_ids)
+        .order_by("pk")
+    )
     payment_attempt = OrderPaymentAttempt.objects.select_for_update().get(
         pk=payment_attempt.pk,
     )
-    order_ids = {order.pk for order in orders}
     if not order_ids or amount_paise <= 0:
         raise ValidationError("A refund requires orders and a positive amount.")
+    if {order.pk for order in locked_orders} != order_ids:
+        raise ValidationError("A refund includes an order that no longer exists.")
     if amount_paise > payment_attempt.amount_paise:
         raise ValidationError("The refund amount exceeds the captured payment.")
 
@@ -462,10 +490,10 @@ def queue_order_refund(*, payment_attempt, orders, amount_paise):
         idempotency_key=uuid.uuid4(),
         amount_paise=amount_paise,
     )
-    refund.orders.set(orders)
+    refund.orders.set(locked_orders)
     payment_attempt.status = OrderPaymentAttempt.Status.REFUND_PENDING
     payment_attempt.save(update_fields=("status", "updated_at"))
-    for order in orders:
+    for order in locked_orders:
         if order.status == Order.Status.CANCELLED:
             order.payment_status = Order.PaymentStatus.REFUND_PENDING
             order.save(update_fields=("payment_status", "updated_at"))
@@ -519,19 +547,29 @@ def _apply_order_refund_status(refund):
 @transaction.atomic
 def process_order_refund(*, refund_id):
     refund = (
-        OrderRefund.objects.select_for_update()
-        .select_related("payment_attempt")
+        OrderRefund.objects.select_related("payment_attempt")
         .filter(pk=refund_id)
         .first()
     )
     if refund is None:
         return False
-    if refund.status in (OrderRefund.Status.PROCESSED, OrderRefund.Status.FAILED):
-        return refund.status == OrderRefund.Status.PROCESSED
-
+    order_ids = list(refund.orders.values_list("pk", flat=True))
+    list(
+        Order.objects.select_for_update()
+        .filter(pk__in=order_ids)
+        .order_by("pk")
+    )
     attempt = OrderPaymentAttempt.objects.select_for_update().get(
         pk=refund.payment_attempt_id,
     )
+    refund = (
+        OrderRefund.objects.select_for_update()
+        .select_related("payment_attempt")
+        .get(pk=refund.pk)
+    )
+    if refund.status in (OrderRefund.Status.PROCESSED, OrderRefund.Status.FAILED):
+        return refund.status == OrderRefund.Status.PROCESSED
+
     if not attempt.razorpay_payment_id:
         refund.status = OrderRefund.Status.REQUIRES_ACTION
         refund.save(update_fields=("status", "updated_at"))
@@ -646,9 +684,7 @@ def process_razorpay_webhook_event(*, payload):
         return True
 
     order_attempt = (
-        OrderPaymentAttempt.objects.select_for_update()
-        .filter(razorpay_order_id=order_id)
-        .first()
+        OrderPaymentAttempt.objects.filter(razorpay_order_id=order_id).first()
     )
     if order_attempt is None:
         logger.info("Ignoring an untracked Razorpay order in a payment webhook.")
@@ -665,9 +701,7 @@ def process_razorpay_webhook_event(*, payload):
     else:
         if entity.get("status") != "failed":
             raise ValidationError("The Razorpay failure event is not failed.")
-        if order_attempt.status == OrderPaymentAttempt.Status.CREATED:
-            order_attempt.status = OrderPaymentAttempt.Status.FAILED
-            order_attempt.save(update_fields=("status", "updated_at"))
+        _record_failed_order_payment(attempt=order_attempt)
     return True
 
 
@@ -686,8 +720,7 @@ def _process_order_refund_webhook(*, event, payload):
     refund = None
     if refund_id:
         refund = (
-            OrderRefund.objects.select_for_update()
-            .select_related("payment_attempt")
+            OrderRefund.objects.select_related("payment_attempt")
             .filter(razorpay_refund_id=refund_id)
             .first()
         )
@@ -698,20 +731,34 @@ def _process_order_refund_webhook(*, event, payload):
             idempotency_key = None
         if idempotency_key is not None:
             refund = (
-                OrderRefund.objects.select_for_update()
-                .select_related("payment_attempt")
+                OrderRefund.objects.select_related("payment_attempt")
                 .filter(idempotency_key=idempotency_key)
                 .first()
             )
     if refund is None:
         return False
 
-    attempt = refund.payment_attempt
+    order_ids = list(refund.orders.values_list("pk", flat=True))
+    list(
+        Order.objects.select_for_update()
+        .filter(pk__in=order_ids)
+        .order_by("pk")
+    )
+    attempt = OrderPaymentAttempt.objects.select_for_update().get(
+        pk=refund.payment_attempt_id,
+    )
+    refund = (
+        OrderRefund.objects.select_for_update()
+        .select_related("payment_attempt")
+        .get(pk=refund.pk)
+    )
     if (
         entity.get("payment_id") != attempt.razorpay_payment_id
         or entity.get("amount") != refund.amount_paise
     ):
         raise ValidationError("The Razorpay refund details do not match this refund.")
+    if refund.status in (OrderRefund.Status.PROCESSED, OrderRefund.Status.FAILED):
+        return True
     if event == "refund.failed":
         if entity.get("status") != "failed":
             raise ValidationError("The Razorpay refund failure event is invalid.")

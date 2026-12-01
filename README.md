@@ -71,11 +71,25 @@ one kitchen. GST is added to the menu subtotal at the configured
 each order; delivery charges are not included. COD orders are placed with
 payment due on delivery and can be cancelled during the configured five-minute
 window, after which a Celery task confirms them automatically. Prepaid orders
-remain pending payment and are not confirmed until a gateway verifies payment;
-no payment gateway is configured yet. Configure the cancellation and COD
-confirmation windows with `ORDER_CANCELLATION_WINDOW_MINUTES` and
-`ORDER_AUTO_CONFIRM_MINUTES`, and keep the worker running for automatic
-confirmation.
+are paid through Razorpay before confirmation. A repeat schedule is charged once
+for the sum of all deliveries. The portal opens Checkout after order creation;
+members can retry unpaid schedules from order history. Cancelling an unpaid
+repeat schedule cancels every delivery in that schedule. A paid delivery
+cancelled within the configured window receives an automatic Razorpay refund
+request; refund state is reconciled from Razorpay webhooks. Configure the
+cancellation and COD confirmation windows with
+`ORDER_CANCELLATION_WINDOW_MINUTES` and `ORDER_AUTO_CONFIRM_MINUTES`, and keep
+the worker running for automatic COD confirmation and refunds.
+
+Order payments use `POST /api/v1/payments/orders/{order_public_id}/create/`
+to create or reuse the schedule's Razorpay order and
+`POST /api/v1/payments/orders/{order_public_id}/verify/` to verify Checkout.
+Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and
+`RAZORPAY_WEBHOOK_SECRET` in the environment. The signed webhook endpoint is
+`POST /api/v1/payments/razorpay/webhook/`; subscribe it to `payment.captured`,
+`payment.failed`, `refund.created`, `refund.processed`, and `refund.failed`.
+Use Razorpay test credentials locally; no real charge can be made until
+credentials are configured.
 
 ## Fitness programs and Gym Buddies
 
@@ -91,11 +105,12 @@ Checkout. The portal submits the Checkout response to
 signature and payment status with Razorpay before activating the enrollment.
 The signed webhook endpoint is
 `POST /api/v1/payments/razorpay/webhook/`; configure Razorpay to send the
-`payment.captured` and `payment.failed` events there. Set `RAZORPAY_KEY_ID`,
-`RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the environment. Keep
-the secret values out of source control and use Razorpay test-mode credentials
-for local development. Fitness plans in currencies other than INR cannot be
-paid through this integration.
+`payment.captured` and `payment.failed` events there. Order refunds also use
+`refund.created`, `refund.processed`, and `refund.failed` on this endpoint. Set
+`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the
+environment. Keep the secret values out of source control and use Razorpay
+test-mode credentials for local development. Fitness plans in currencies other
+than INR cannot be paid through this integration.
 
 Trainers, gym owners, and administrators can still record off-platform
 payments at `POST /api/v1/fitness/trainer/enrollments/{id}/confirm-payment/`.
@@ -131,8 +146,8 @@ The current local Compose database also contains a clearly labeled demo gym,
 a free muscle-building program, and a paid test program for trying both
 enrollment paths; these records are local test data, not production fixtures.
 
-All concrete models in the accounts, gyms, fitness, nutrition, and orders apps
-are available in Django admin. Admin lists support filtering and search, and
+All concrete models in the accounts, gyms, fitness, nutrition, orders, and
+payments apps are available in Django admin. Admin lists support filtering and search, and
 related gym facilities/services, program schedules and exercise targets, menu
 recipes/portions/customizations, and order items can be managed or inspected
 from their parent records. Staff can verify ingredient nutrition and publish
