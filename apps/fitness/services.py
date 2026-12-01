@@ -150,14 +150,10 @@ def enroll_member(*, program, member):
 
 
 @transaction.atomic
-def record_enrollment_payment(*, enrollment, recorded_by):
+def activate_enrollment_after_payment(*, enrollment):
     enrollment = FitnessEnrollment.objects.select_for_update().select_related(
-        "program__gym"
+        "program"
     ).get(pk=enrollment.pk)
-    if not _is_enrollment_trainer(recorded_by, enrollment):
-        raise ValidationError(
-            "Only the assigned trainer, gym owner, or an administrator can record payment."
-        )
     if (
         enrollment.status != FitnessEnrollment.Status.PENDING_PAYMENT
         or enrollment.payment_status != FitnessEnrollment.PaymentStatus.PENDING
@@ -180,6 +176,18 @@ def record_enrollment_payment(*, enrollment, recorded_by):
         )
     )
     return enrollment
+
+
+@transaction.atomic
+def record_enrollment_payment(*, enrollment, recorded_by):
+    enrollment = FitnessEnrollment.objects.select_for_update().select_related(
+        "program__gym"
+    ).get(pk=enrollment.pk)
+    if not _is_enrollment_trainer(recorded_by, enrollment):
+        raise ValidationError(
+            "Only the assigned trainer, gym owner, or an administrator can record payment."
+        )
+    return activate_enrollment_after_payment(enrollment=enrollment)
 
 
 @transaction.atomic
