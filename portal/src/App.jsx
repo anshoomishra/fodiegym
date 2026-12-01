@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { apiRequest, listFromPage } from "./api/client.js";
+import { loadRazorpayCheckout } from "./api/razorpay.js";
 import AuthPanel from "./features/auth/AuthPanel.jsx";
 import MenuSection from "./features/menu/MenuSection.jsx";
 import CartCheckout from "./features/orders/CartCheckout.jsx";
@@ -68,6 +69,7 @@ export default function App() {
   const [confirming, setConfirming] = useState(false);
   const [confirmingRepeat, setConfirmingRepeat] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState("");
+  const [payingOrderId, setPayingOrderId] = useState("");
   const [notice, setNotice] = useState("");
   const hydratedTokens = useRef(new Set());
 
@@ -128,6 +130,74 @@ export default function App() {
 
   async function loadOrders() {
     setOrders(listFromPage(await apiRequest("/orders/", { authenticated: true })));
+  }
+
+  async function startOrderPayment(order) {
+    setPayingOrderId(order.public_id);
+    setNotice("");
+    try {
+      const paymentOrder = await apiRequest(
+        `/payments/orders/${order.public_id}/create/`,
+        { method: "POST", authenticated: true, body: {} },
+      );
+      await loadRazorpayCheckout();
+      const checkout = new window.Razorpay({
+        key: paymentOrder.key_id,
+        amount: paymentOrder.amount,
+        currency: paymentOrder.currency,
+        name: "FodieGym",
+        description: paymentOrder.description,
+        order_id: paymentOrder.order_id,
+        handler: async (result) => {
+          try {
+            const verification = await apiRequest(
+              `/payments/orders/${order.public_id}/verify/`,
+              {
+                method: "POST",
+                authenticated: true,
+                body: {
+                  razorpay_order_id: result.razorpay_order_id,
+                  razorpay_payment_id: result.razorpay_payment_id,
+                  razorpay_signature: result.razorpay_signature,
+                },
+              },
+            );
+            await loadOrders();
+            if (verification.payment_status === "paid") {
+              setNotice("Payment verified. Your scheduled orders are confirmed.");
+            } else if (verification.payment_status === "refund_pending") {
+              setNotice(
+                "Payment was captured after the schedule was cancelled. A full refund has been requested.",
+              );
+            } else if (verification.payment_status === "refund_required") {
+              setNotice(
+                "Payment was captured but needs refund support. Please contact the platform.",
+              );
+            } else if (verification.payment_status === "failed") {
+              setNotice("Razorpay reported that payment failed. You can try again.");
+            } else {
+              setNotice(
+                "Payment submitted. The schedule will update when Razorpay confirms capture.",
+              );
+            }
+          } catch (error) {
+            setNotice(
+              `Payment was submitted but could not be verified: ${error.message}. Order status will update after Razorpay confirms it.`,
+            );
+          }
+        },
+      });
+      checkout.on("payment.failed", (failure) => {
+        setNotice(
+          failure?.error?.description ?? "Payment failed. You can retry from order history.",
+        );
+      });
+      checkout.open();
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setPayingOrderId("");
+    }
   }
 
   function applyCartResponse(data) {
@@ -376,19 +446,32 @@ export default function App() {
           expected_total: checkoutPreview.total_price,
         },
       });
-      await apiRequest("/orders/cart/", {
-        method: "DELETE",
-        authenticated: true,
-      });
-      applyCartResponse(await apiRequest("/orders/cart/", { authenticated: true }));
       setCheckoutPreview(null);
-      const successMessage =
-        paymentMethod === "prepaid"
-          ? `${createdOrders.length} order(s) placed for ${formatMoney(checkoutPreview.schedule_total, checkoutPreview.currency)}. Prepaid orders remain pending until payment is verified.`
-          : `${createdOrders.length} COD order(s) placed for ${formatMoney(checkoutPreview.schedule_total, checkoutPreview.currency)}. Cancel within 5 minutes or the orders will be confirmed.`;
-      setNotice(successMessage);
-      await loadOrders();
       navigate("/orders");
+      if (paymentMethod === "prepaid") {
+        setNotice(
+          `${createdOrders.length} scheduled order(s) total ${formatMoney(checkoutPreview.schedule_total, checkoutPreview.currency)}. Complete one payment to confirm the full schedule.`,
+        );
+        await startOrderPayment(createdOrders[0]);
+      } else {
+        setNotice(
+          `${createdOrders.length} COD order(s) placed for ${formatMoney(checkoutPreview.schedule_total, checkoutPreview.currency)}. Cancel within 5 minutes or the orders will be confirmed.`,
+        );
+      }
+      try {
+        await apiRequest("/orders/cart/", {
+          method: "DELETE",
+          authenticated: true,
+        });
+        applyCartResponse(await apiRequest("/orders/cart/", { authenticated: true }));
+      } catch (error) {
+        setNotice(`Order created, but the cart could not be cleared: ${error.message}`);
+      }
+      try {
+        await loadOrders();
+      } catch (error) {
+        setNotice(`Order created, but order history could not be refreshed: ${error.message}`);
+      }
     } catch (error) {
       setNotice(error.message);
       if (error.message.includes("bill changed")) setCheckoutPreview(null);
@@ -436,10 +519,13 @@ export default function App() {
       });
       const successMessage =
         paymentMethod === "prepaid"
-          ? `${created.length} repeat order(s) placed; prepaid payment remains pending.`
+          ? `${created.length} repeat order(s) created. One payment will cover the full schedule.`
           : `${created.length} repeat COD order(s) placed. Cancel within 5 minutes or they will be confirmed.`;
       setRepeatPreview(null);
       setNotice(successMessage);
+      if (paymentMethod === "prepaid") {
+        await startOrderPayment(created[0]);
+      }
       await loadOrders();
     } catch (error) {
       setNotice(error.message);
@@ -453,12 +539,16 @@ export default function App() {
     setCancellingOrderId(order.public_id);
     setNotice("");
     try {
-      await apiRequest(`/orders/${order.public_id}/cancel/`, {
+      const cancelled = await apiRequest(`/orders/${order.public_id}/cancel/`, {
         method: "POST",
         authenticated: true,
       });
       await loadOrders();
-      setNotice("Order cancelled.");
+      setNotice(
+        cancelled.payment_status === "refund_pending"
+          ? "Order cancelled. Your Razorpay refund has been requested."
+          : "Order cancelled.",
+      );
     } catch (error) {
       setNotice(error.message);
       try {
@@ -693,6 +783,8 @@ export default function App() {
                 previewingOrderId={previewingOrderId}
                 onCancelOrder={cancelOrder}
                 cancellingOrderId={cancellingOrderId}
+                onPayOrder={startOrderPayment}
+                payingOrderId={payingOrderId}
                 onShop={() => navigate("/menu")}
                 notice={notice}
               />

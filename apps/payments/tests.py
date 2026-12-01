@@ -12,9 +12,15 @@ from apps.accounts.models import User
 from apps.fitness.models import FitnessEnrollment, FitnessProgram
 from apps.gyms.models import Gym
 from apps.gyms.services import create_gym
+from apps.orders.models import Order
+from apps.orders.tests import make_published_item, order_payload
 
-from .models import FitnessPaymentAttempt
-from .services import process_razorpay_webhook_event, razorpay_request
+from .models import FitnessPaymentAttempt, OrderPaymentAttempt, OrderRefund
+from .services import (
+    process_order_refund,
+    process_razorpay_webhook_event,
+    razorpay_request,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -59,6 +65,27 @@ def create_pending_fitness_enrollment():
     client = APIClient()
     client.force_authenticate(member)
     return member, enrollment, client
+
+
+def create_pending_order_schedule(*, repeat_days=1):
+    member = User.objects.create_user(
+        email="order-payment-member@example.com",
+        password="Secure-Password-903!",
+    )
+    menu_item = make_published_item()
+    client = APIClient()
+    client.force_authenticate(member)
+    response = client.post(
+        "/api/v1/orders/",
+        order_payload(
+            menu_item,
+            payment_method="prepaid",
+            repeat_days=repeat_days,
+        ),
+        format="json",
+    )
+    assert response.status_code == 201
+    return member, response.data, client
 
 
 def razorpay_signature(secret, order_id, payment_id):
@@ -124,7 +151,7 @@ def test_razorpay_request_uses_server_credentials_and_timeout(monkeypatch):
     result = razorpay_request(
         method="POST",
         path="orders",
-        enrollment_id=17,
+        reference="fitness enrollment 17",
         data={"amount": 49900, "currency": "INR"},
     )
 
@@ -365,3 +392,196 @@ def test_captured_payment_for_cancelled_enrollment_is_flagged_for_refund():
     attempt.refresh_from_db()
     assert enrollment.status == FitnessEnrollment.Status.CANCELLED
     assert attempt.status == FitnessPaymentAttempt.Status.REFUND_REQUIRED
+
+
+@override_settings(RAZORPAY_KEY_ID="rzp_test_public")
+def test_order_checkout_uses_one_reusable_gateway_order_for_full_schedule(monkeypatch):
+    _, orders, client = create_pending_order_schedule(repeat_days=3)
+    gateway = Mock(
+        return_value={
+            "id": "order_meal_schedule",
+            "amount": 75600,
+            "currency": "INR",
+        }
+    )
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
+
+    first = client.post(
+        f"/api/v1/payments/orders/{orders[0]['public_id']}/create/",
+        {},
+        format="json",
+    )
+    second = client.post(
+        f"/api/v1/payments/orders/{orders[1]['public_id']}/create/",
+        {},
+        format="json",
+    )
+
+    assert first.status_code == 200
+    assert first.data["amount"] == 75600
+    assert first.data["deliveries"] == 3
+    assert second.data["order_id"] == first.data["order_id"]
+    assert gateway.call_count == 1
+    attempt = OrderPaymentAttempt.objects.get()
+    assert attempt.amount_paise == 75600
+    assert attempt.orders.count() == 3
+
+
+@override_settings(
+    RAZORPAY_KEY_ID="rzp_test_public",
+    RAZORPAY_KEY_SECRET="test-secret",
+)
+def test_verified_order_payment_confirms_every_delivery(monkeypatch):
+    _, orders, client = create_pending_order_schedule(repeat_days=2)
+    gateway = Mock(
+        side_effect=[
+            {
+                "id": "order_meal_capture",
+                "amount": 50400,
+                "currency": "INR",
+            },
+            {
+                "id": "pay_meal_capture",
+                "order_id": "order_meal_capture",
+                "amount": 50400,
+                "currency": "INR",
+                "status": "captured",
+            },
+        ]
+    )
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
+    create_response = client.post(
+        f"/api/v1/payments/orders/{orders[0]['public_id']}/create/",
+        {},
+        format="json",
+    )
+    signature = razorpay_signature(
+        "test-secret",
+        "order_meal_capture",
+        "pay_meal_capture",
+    )
+
+    response = client.post(
+        f"/api/v1/payments/orders/{orders[0]['public_id']}/verify/",
+        {
+            "razorpay_order_id": "order_meal_capture",
+            "razorpay_payment_id": "pay_meal_capture",
+            "razorpay_signature": signature,
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 200
+    assert response.status_code == 200
+    assert response.data["payment_status"] == OrderPaymentAttempt.Status.PAID
+    assert len(response.data["orders"]) == 2
+    assert all(
+        order["status"] == Order.Status.CONFIRMED
+        and order["payment_status"] == Order.PaymentStatus.PAID
+        for order in response.data["orders"]
+    )
+
+
+def test_cancelling_unpaid_repeat_order_cancels_the_whole_schedule_and_late_capture_refunds():
+    _, orders, client = create_pending_order_schedule(repeat_days=2)
+    schedule = list(
+        Order.objects.filter(
+            public_id__in=[order["public_id"] for order in orders],
+        )
+    )
+    attempt = OrderPaymentAttempt.objects.create(
+        razorpay_order_id="order_cancelled_schedule",
+        amount_paise=50400,
+    )
+    attempt.orders.set(schedule)
+
+    cancellation = client.post(
+        f"/api/v1/orders/{orders[0]['public_id']}/cancel/",
+    )
+
+    attempt.refresh_from_db()
+    assert cancellation.status_code == 200
+    assert attempt.status == OrderPaymentAttempt.Status.CANCELLED
+    assert Order.objects.filter(
+        pk__in=[order.pk for order in schedule],
+        status=Order.Status.CANCELLED,
+        payment_status=Order.PaymentStatus.CANCELLED,
+    ).count() == 2
+
+    payload = {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": "pay_late_schedule",
+                    "order_id": "order_cancelled_schedule",
+                    "amount": 50400,
+                    "currency": "INR",
+                    "status": "captured",
+                }
+            }
+        },
+    }
+    assert process_razorpay_webhook_event(payload=payload) is True
+    attempt.refresh_from_db()
+    assert attempt.status == OrderPaymentAttempt.Status.REFUND_PENDING
+    assert OrderRefund.objects.get(
+        payment_attempt=attempt,
+        amount_paise=50400,
+    ).orders.count() == 2
+    assert Order.objects.filter(
+        pk__in=[order.pk for order in schedule],
+        payment_status=Order.PaymentStatus.REFUND_PENDING,
+    ).count() == 2
+
+
+def test_paid_order_cancellation_requests_and_records_partial_refund(monkeypatch):
+    _, orders, client = create_pending_order_schedule(repeat_days=2)
+    schedule = list(
+        Order.objects.filter(
+            public_id__in=[order["public_id"] for order in orders],
+        )
+    )
+    Order.objects.filter(pk__in=[order.pk for order in schedule]).update(
+        status=Order.Status.CONFIRMED,
+        payment_status=Order.PaymentStatus.PAID,
+    )
+    attempt = OrderPaymentAttempt.objects.create(
+        razorpay_order_id="order_paid_schedule",
+        razorpay_payment_id="pay_paid_schedule",
+        amount_paise=50400,
+        status=OrderPaymentAttempt.Status.PAID,
+    )
+    attempt.orders.set(schedule)
+
+    cancellation = client.post(
+        f"/api/v1/orders/{orders[0]['public_id']}/cancel/",
+    )
+    refund = OrderRefund.objects.get(payment_attempt=attempt)
+    gateway = Mock(
+        return_value={
+            "id": "rfnd_meal_partial",
+            "payment_id": "pay_paid_schedule",
+            "amount": 25200,
+            "status": "processed",
+        }
+    )
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
+
+    assert cancellation.status_code == 200
+    assert cancellation.data["payment_status"] == Order.PaymentStatus.REFUND_PENDING
+    assert refund.amount_paise == 25200
+    assert refund.orders.count() == 1
+    assert process_order_refund(refund_id=refund.pk) is True
+
+    refund.refresh_from_db()
+    attempt.refresh_from_db()
+    cancelled_order = Order.objects.get(public_id=orders[0]["public_id"])
+    remaining_order = Order.objects.get(public_id=orders[1]["public_id"])
+    assert refund.status == OrderRefund.Status.PROCESSED
+    assert attempt.status == OrderPaymentAttempt.Status.PAID
+    assert cancelled_order.payment_status == Order.PaymentStatus.REFUNDED
+    assert remaining_order.payment_status == Order.PaymentStatus.PAID
+    assert gateway.call_args.kwargs["headers"] == {
+        "X-Refund-Idempotency": str(refund.idempotency_key),
+    }

@@ -165,7 +165,7 @@ export default function CartCheckout({
                   onChange={(event) => onPaymentMethodChange(event.target.value)}
                 >
                   <option value="cod">Cash on delivery</option>
-                  <option value="prepaid">Prepaid (payment pending)</option>
+                  <option value="prepaid">Prepaid with Razorpay</option>
                 </select>
               </label>
             </div>
@@ -174,7 +174,7 @@ export default function CartCheckout({
                 ? "One order will be scheduled."
                 : `One order per consecutive day for ${repeatDays} days.`}
               {paymentMethod === "prepaid" &&
-                " Prepaid orders remain pending until an online payment gateway is connected."}
+                " Pay once by Razorpay for the full schedule; deliveries are confirmed after payment."}
             </p>
             <button
               type="submit"

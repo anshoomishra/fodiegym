@@ -18,10 +18,30 @@ export default function OrderHistory({
   previewingOrderId,
   onCancelOrder,
   cancellingOrderId,
+  onPayOrder,
+  payingOrderId,
   onShop,
   notice,
 }) {
   const reviewingRepeat = Boolean(repeatPreview);
+  const paymentGroups = new Map();
+  for (const order of [...orders].sort((a, b) =>
+    a.scheduled_for.localeCompare(b.scheduled_for),
+  )) {
+    if (
+      order.payment_method !== "prepaid" ||
+      order.status !== "pending_payment"
+    ) {
+      continue;
+    }
+    const key = order.repeat_group ?? order.public_id;
+    const group = paymentGroups.get(key) ?? [];
+    group.push(order);
+    paymentGroups.set(key, group);
+  }
+  const firstPaymentOrderIds = new Set(
+    [...paymentGroups.values()].map((group) => group[0].public_id),
+  );
 
   return (
     <section id="orders" className="orders-section">
@@ -62,7 +82,7 @@ export default function OrderHistory({
             onChange={(event) => onPaymentMethodChange(event.target.value)}
           >
             <option value="cod">Cash on delivery</option>
-            <option value="prepaid">Prepaid (payment pending)</option>
+            <option value="prepaid">Prepaid with Razorpay</option>
           </select>
         </label>
       </div>
@@ -115,15 +135,33 @@ export default function OrderHistory({
                     {order.status.replaceAll("_", " ")}
                   </span>
                   <span className="muted small">
-                    {order.payment_status === "cancelled"
-                      ? "Payment cancelled"
-                      : order.payment_method === "cod"
-                        ? "COD · due on delivery"
-                        : "Prepaid · payment pending"}
+                    {order.payment_method === "cod"
+                      ? "COD · due on delivery"
+                      : {
+                          pending: "Prepaid · payment pending",
+                          paid: "Paid via Razorpay",
+                          cancelled: "Payment cancelled",
+                          refund_pending: "Refund in progress",
+                          refunded: "Refunded",
+                          refund_required: "Refund needs support",
+                          failed: "Payment failed",
+                          due: "Payment due",
+                        }[order.payment_status] ?? "Prepaid"}
                   </span>
                 </div>
               </div>
               <div className="order-actions">
+                {firstPaymentOrderIds.has(order.public_id) && (
+                  <button
+                    className="button primary"
+                    disabled={payingOrderId === order.public_id}
+                    onClick={() => onPayOrder(order)}
+                  >
+                    {payingOrderId === order.public_id
+                      ? "Opening secure checkout…"
+                      : `Pay schedule (${paymentGroups.get(order.repeat_group ?? order.public_id).length} deliveries)`}
+                  </button>
+                )}
                 <button
                   className="button secondary"
                   disabled={
@@ -145,14 +183,18 @@ export default function OrderHistory({
                   >
                     {cancellingOrderId === order.public_id
                       ? "Cancelling…"
-                      : "Cancel within 5 minutes"}
+                      : order.payment_method === "prepaid"
+                        ? "Cancel + request refund"
+                        : "Cancel within 5 minutes"}
                   </button>
                 )}
               </div>
               {order.can_cancel && order.cancellation_deadline && (
                 <p className="muted small">
                   Cancel before {new Date(order.cancellation_deadline).toLocaleTimeString()}.
-                  COD orders are confirmed automatically when this window closes.
+                  {order.payment_method === "cod"
+                    ? " COD orders are confirmed automatically when this window closes."
+                    : " Paid orders are refunded through Razorpay after cancellation."}
                 </p>
               )}
             </article>

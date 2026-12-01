@@ -488,6 +488,11 @@ def order_can_be_cancelled(order, *, now=None):
             order.status == Order.Status.PENDING_PAYMENT
             and order.payment_method == Order.PaymentMethod.PREPAID
         )
+        or (
+            order.status == Order.Status.CONFIRMED
+            and order.payment_method == Order.PaymentMethod.PREPAID
+            and order.payment_status == Order.PaymentStatus.PAID
+        )
     ) and now < order_cancellation_deadline(order)
 
 
@@ -523,9 +528,82 @@ def cancel_order(*, user, public_id):
             order.confirmed_at = timezone.now()
             order.save(update_fields=("status", "confirmed_at", "updated_at"))
         return order, False
+
+    now = timezone.now()
+    if (
+        order.payment_method == Order.PaymentMethod.PREPAID
+        and order.status == Order.Status.PENDING_PAYMENT
+    ):
+        from apps.payments.models import OrderPaymentAttempt
+
+        if order.repeat_group:
+            schedule = list(
+                Order.objects.select_for_update()
+                .filter(user=user, repeat_group=order.repeat_group)
+                .order_by("pk")
+            )
+        else:
+            schedule = [order]
+        schedule_ids = [item.pk for item in schedule]
+        Order.objects.filter(pk__in=schedule_ids).update(
+            status=Order.Status.CANCELLED,
+            payment_status=Order.PaymentStatus.CANCELLED,
+            cancelled_at=now,
+            updated_at=now,
+        )
+        (
+            OrderPaymentAttempt.objects.select_for_update()
+            .filter(orders__in=schedule, status=OrderPaymentAttempt.Status.CREATED)
+            .distinct()
+            .update(
+                status=OrderPaymentAttempt.Status.CANCELLED,
+                updated_at=now,
+            )
+        )
+        order.status = Order.Status.CANCELLED
+        order.payment_status = Order.PaymentStatus.CANCELLED
+        order.cancelled_at = now
+        return order, True
+
+    if (
+        order.payment_method == Order.PaymentMethod.PREPAID
+        and order.payment_status == Order.PaymentStatus.PAID
+    ):
+        from apps.payments.models import OrderPaymentAttempt
+        from apps.payments.services import queue_order_refund
+
+        payment_attempt = (
+            OrderPaymentAttempt.objects.select_for_update()
+            .filter(
+                orders=order,
+                status__in=(
+                    OrderPaymentAttempt.Status.PAID,
+                    OrderPaymentAttempt.Status.REFUND_PENDING,
+                    OrderPaymentAttempt.Status.REFUND_REQUIRED,
+                ),
+            )
+            .exclude(razorpay_payment_id__isnull=True)
+            .order_by("created_at")
+            .first()
+        )
+        if payment_attempt is None:
+            return order, False
+        order.status = Order.Status.CANCELLED
+        order.payment_status = Order.PaymentStatus.REFUND_PENDING
+        order.cancelled_at = now
+        order.save(
+            update_fields=("status", "payment_status", "cancelled_at", "updated_at"),
+        )
+        queue_order_refund(
+            payment_attempt=payment_attempt,
+            orders=[order],
+            amount_paise=int(order.total_price * 100),
+        )
+        return order, True
+
     order.status = Order.Status.CANCELLED
     order.payment_status = Order.PaymentStatus.CANCELLED
-    order.cancelled_at = timezone.now()
+    order.cancelled_at = now
     order.save(
         update_fields=("status", "payment_status", "cancelled_at", "updated_at"),
     )
