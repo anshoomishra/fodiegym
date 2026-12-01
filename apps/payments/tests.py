@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import json
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -77,18 +76,14 @@ def webhook_signature(secret, body):
 
 def test_member_can_create_and_reuse_a_razorpay_order(monkeypatch):
     _, enrollment, client = create_pending_fitness_enrollment()
-    gateway = SimpleNamespace(
-        order=SimpleNamespace(
-            create=Mock(
-                return_value={
-                    "id": "order_fit_123",
-                    "amount": 49900,
-                    "currency": "INR",
-                }
-            )
-        )
+    gateway = Mock(
+        return_value={
+            "id": "order_fit_123",
+            "amount": 49900,
+            "currency": "INR",
+        }
     )
-    monkeypatch.setattr("apps.payments.services.get_razorpay_client", lambda: gateway)
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
 
     with override_settings(RAZORPAY_KEY_ID="rzp_test_public"):
         first = client.post(
@@ -111,7 +106,8 @@ def test_member_can_create_and_reuse_a_razorpay_order(monkeypatch):
         "description": "Paid Strength Program",
     }
     assert second.data["order_id"] == first.data["order_id"]
-    assert gateway.order.create.call_count == 1
+    assert gateway.call_count == 1
+    assert gateway.call_args.kwargs["data"]["amount"] == 49900
     assert FitnessPaymentAttempt.objects.get().amount_paise == 49900
 
 
@@ -123,8 +119,8 @@ def test_member_cannot_create_payment_for_another_members_enrollment(monkeypatch
     )
     client = APIClient()
     client.force_authenticate(stranger)
-    gateway = SimpleNamespace(order=SimpleNamespace(create=Mock()))
-    monkeypatch.setattr("apps.payments.services.get_razorpay_client", lambda: gateway)
+    gateway = Mock()
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
 
     response = client.post(
         f"/api/v1/fitness/enrollments/{enrollment.pk}/create-payment/",
@@ -133,7 +129,7 @@ def test_member_cannot_create_payment_for_another_members_enrollment(monkeypatch
     )
 
     assert response.status_code == 404
-    gateway.order.create.assert_not_called()
+    gateway.assert_not_called()
 
 
 @override_settings(
@@ -148,20 +144,16 @@ def test_verified_captured_payment_activates_enrollment(monkeypatch):
         amount_paise=49900,
         currency="INR",
     )
-    gateway = SimpleNamespace(
-        payment=SimpleNamespace(
-            fetch=Mock(
-                return_value={
-                    "id": "pay_fit_456",
-                    "order_id": "order_fit_456",
-                    "amount": 49900,
-                    "currency": "INR",
-                    "status": "captured",
-                }
-            )
-        )
+    gateway = Mock(
+        return_value={
+            "id": "pay_fit_456",
+            "order_id": "order_fit_456",
+            "amount": 49900,
+            "currency": "INR",
+            "status": "captured",
+        }
     )
-    monkeypatch.setattr("apps.payments.services.get_razorpay_client", lambda: gateway)
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
     signature = razorpay_signature(
         "test-secret",
         "order_fit_456",
@@ -200,8 +192,8 @@ def test_invalid_checkout_signature_does_not_fetch_or_activate(monkeypatch):
         amount_paise=49900,
         currency="INR",
     )
-    gateway = SimpleNamespace(payment=SimpleNamespace(fetch=Mock()))
-    monkeypatch.setattr("apps.payments.services.get_razorpay_client", lambda: gateway)
+    gateway = Mock()
+    monkeypatch.setattr("apps.payments.services.razorpay_request", gateway)
 
     response = client.post(
         f"/api/v1/fitness/enrollments/{enrollment.pk}/verify-payment/",
@@ -216,7 +208,7 @@ def test_invalid_checkout_signature_does_not_fetch_or_activate(monkeypatch):
     enrollment.refresh_from_db()
     assert response.status_code == 400
     assert enrollment.status == FitnessEnrollment.Status.PENDING_PAYMENT
-    gateway.payment.fetch.assert_not_called()
+    gateway.assert_not_called()
 
 
 @override_settings(RAZORPAY_WEBHOOK_SECRET="webhook-secret")

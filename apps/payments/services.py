@@ -4,13 +4,12 @@ import hashlib
 import hmac
 import logging
 import uuid
+from urllib.parse import quote
 
-import razorpay
 import requests
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from razorpay.errors import BadRequestError, GatewayError, ServerError
 
 from apps.fitness.models import FitnessEnrollment
 from apps.fitness.services import activate_enrollment_after_payment
@@ -28,25 +27,38 @@ class PaymentProviderError(Exception):
     """Raised when a Razorpay operation cannot be completed."""
 
 
-def get_razorpay_client():
+def razorpay_request(*, method, path, enrollment_id, data=None):
     if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         raise PaymentProviderUnavailable(
             "Razorpay is not configured. Contact the platform administrator."
         )
-    return razorpay.Client(
-        auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
-    )
-
-
-def _provider_request_failed(exc, *, operation, enrollment_id):
-    logger.warning(
-        "Razorpay %s failed for fitness enrollment %s",
-        operation,
-        enrollment_id,
-    )
-    raise PaymentProviderError(
-        "The payment provider could not complete the request. Please try again."
-    ) from exc
+    try:
+        response = requests.request(
+            method,
+            f"https://api.razorpay.com/v1/{path}",
+            auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+            json=data,
+            timeout=(3, 10),
+        )
+        response.raise_for_status()
+        result = response.json()
+    except requests.exceptions.RequestException as exc:
+        logger.warning(
+            "Razorpay request failed for fitness enrollment %s",
+            enrollment_id,
+        )
+        raise PaymentProviderError(
+            "The payment provider could not complete the request. Please try again."
+        ) from exc
+    if not isinstance(result, dict):
+        logger.error(
+            "Razorpay returned an invalid response for fitness enrollment %s",
+            enrollment_id,
+        )
+        raise PaymentProviderError(
+            "The payment provider returned an invalid response. Please try again."
+        )
+    return result
 
 
 @transaction.atomic
@@ -79,28 +91,18 @@ def create_fitness_payment_order(*, enrollment):
     if amount_paise <= 0:
         raise ValidationError("A Razorpay order requires a positive plan price.")
 
-    client = get_razorpay_client()
     receipt = f"fit-{enrollment.pk}-{uuid.uuid4().hex[:16]}"
-    try:
-        provider_order = client.order.create(
-            data={
-                "amount": amount_paise,
-                "currency": "INR",
-                "receipt": receipt,
-                "notes": {"fitness_enrollment_id": str(enrollment.pk)},
-            }
-        )
-    except (
-        BadRequestError,
-        GatewayError,
-        ServerError,
-        requests.exceptions.RequestException,
-    ) as exc:
-        _provider_request_failed(
-            exc,
-            operation="order creation",
-            enrollment_id=enrollment.pk,
-        )
+    provider_order = razorpay_request(
+        method="POST",
+        path="orders",
+        enrollment_id=enrollment.pk,
+        data={
+            "amount": amount_paise,
+            "currency": "INR",
+            "receipt": receipt,
+            "notes": {"fitness_enrollment_id": str(enrollment.pk)},
+        },
+    )
 
     order_id = provider_order.get("id")
     if (
@@ -212,20 +214,11 @@ def verify_fitness_payment(
         payment_id=payment_id,
         signature=signature,
     )
-    client = get_razorpay_client()
-    try:
-        provider_payment = client.payment.fetch(payment_id)
-    except (
-        BadRequestError,
-        GatewayError,
-        ServerError,
-        requests.exceptions.RequestException,
-    ) as exc:
-        _provider_request_failed(
-            exc,
-            operation="payment verification",
-            enrollment_id=enrollment.pk,
-        )
+    provider_payment = razorpay_request(
+        method="GET",
+        path=f"payments/{quote(payment_id, safe='')}",
+        enrollment_id=enrollment.pk,
+    )
 
     _validate_provider_payment(provider_payment, attempt)
     provider_status = provider_payment.get("status")
