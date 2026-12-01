@@ -27,6 +27,9 @@ class Order(models.Model):
         PAID = "paid", "Paid"
         FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
+        REFUND_PENDING = "refund_pending", "Refund pending"
+        REFUNDED = "refunded", "Refunded"
+        REFUND_REQUIRED = "refund_required", "Refund requires action"
 
     public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
     user = models.ForeignKey(
@@ -53,7 +56,7 @@ class Order(models.Model):
         db_index=True,
     )
     payment_method = models.CharField(max_length=8, choices=PaymentMethod.choices)
-    payment_status = models.CharField(max_length=9, choices=PaymentStatus.choices)
+    payment_status = models.CharField(max_length=16, choices=PaymentStatus.choices)
     delivery_address = models.TextField()
     scheduled_for = models.DateTimeField(db_index=True)
     currency = models.CharField(max_length=3)

@@ -10,11 +10,18 @@ import requests
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Sum
+from django.utils import timezone
 
 from apps.fitness.models import FitnessEnrollment
 from apps.fitness.services import activate_enrollment_after_payment
+from apps.orders.models import Order
 
-from .models import FitnessPaymentAttempt
+from .models import (
+    FitnessPaymentAttempt,
+    OrderPaymentAttempt,
+    OrderRefund,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,33 +34,38 @@ class PaymentProviderError(Exception):
     """Raised when a Razorpay operation cannot be completed."""
 
 
-def razorpay_request(*, method, path, enrollment_id, data=None):
+def razorpay_request(*, method, path, reference, data=None, headers=None):
     if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         raise PaymentProviderUnavailable(
             "Razorpay is not configured. Contact the platform administrator."
         )
     try:
+        request_options = {
+            "auth": (settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+            "json": data,
+            "timeout": (3, 10),
+        }
+        if headers:
+            request_options["headers"] = headers
         response = requests.request(
             method,
             f"https://api.razorpay.com/v1/{path}",
-            auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
-            json=data,
-            timeout=(3, 10),
+            **request_options,
         )
         response.raise_for_status()
         result = response.json()
     except requests.exceptions.RequestException as exc:
         logger.warning(
-            "Razorpay request failed for fitness enrollment %s",
-            enrollment_id,
+            "Razorpay request failed for payment reference %s",
+            reference,
         )
         raise PaymentProviderError(
             "The payment provider could not complete the request. Please try again."
         ) from exc
     if not isinstance(result, dict):
         logger.error(
-            "Razorpay returned an invalid response for fitness enrollment %s",
-            enrollment_id,
+            "Razorpay returned an invalid response for payment reference %s",
+            reference,
         )
         raise PaymentProviderError(
             "The payment provider returned an invalid response. Please try again."
@@ -95,7 +107,7 @@ def create_fitness_payment_order(*, enrollment):
     provider_order = razorpay_request(
         method="POST",
         path="orders",
-        enrollment_id=enrollment.pk,
+        reference=f"fitness enrollment {enrollment.pk}",
         data={
             "amount": amount_paise,
             "currency": "INR",
