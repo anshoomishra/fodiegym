@@ -168,7 +168,9 @@ class FitnessEnrollmentViewSet(
             verify_fitness_payment,
             enrollment=enrollment,
             member=request.user,
-            **input_serializer.validated_data,
+            order_id=input_serializer.validated_data["razorpay_order_id"],
+            payment_id=input_serializer.validated_data["razorpay_payment_id"],
+            signature=input_serializer.validated_data["razorpay_signature"],
         )
         enrollment = FitnessEnrollment.objects.select_related(
             "program",

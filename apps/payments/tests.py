@@ -14,7 +14,7 @@ from apps.gyms.models import Gym
 from apps.gyms.services import create_gym
 
 from .models import FitnessPaymentAttempt
-from .services import process_razorpay_webhook_event
+from .services import process_razorpay_webhook_event, razorpay_request
 
 pytestmark = pytest.mark.django_db
 
@@ -109,6 +109,47 @@ def test_member_can_create_and_reuse_a_razorpay_order(monkeypatch):
     assert gateway.call_count == 1
     assert gateway.call_args.kwargs["data"]["amount"] == 49900
     assert FitnessPaymentAttempt.objects.get().amount_paise == 49900
+
+
+@override_settings(
+    RAZORPAY_KEY_ID="rzp_test_public",
+    RAZORPAY_KEY_SECRET="test-secret",
+)
+def test_razorpay_request_uses_server_credentials_and_timeout(monkeypatch):
+    response = Mock()
+    response.json.return_value = {"id": "order_remote"}
+    request = Mock(return_value=response)
+    monkeypatch.setattr("apps.payments.services.requests.request", request)
+
+    result = razorpay_request(
+        method="POST",
+        path="orders",
+        enrollment_id=17,
+        data={"amount": 49900, "currency": "INR"},
+    )
+
+    assert result == {"id": "order_remote"}
+    request.assert_called_once_with(
+        "POST",
+        "https://api.razorpay.com/v1/orders",
+        auth=("rzp_test_public", "test-secret"),
+        json={"amount": 49900, "currency": "INR"},
+        timeout=(3, 10),
+    )
+
+
+@override_settings(RAZORPAY_KEY_ID="", RAZORPAY_KEY_SECRET="")
+def test_payment_order_is_unavailable_without_razorpay_credentials():
+    _, enrollment, client = create_pending_fitness_enrollment()
+
+    response = client.post(
+        f"/api/v1/fitness/enrollments/{enrollment.pk}/create-payment/",
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 503
+    assert FitnessPaymentAttempt.objects.count() == 0
 
 
 def test_member_cannot_create_payment_for_another_members_enrollment(monkeypatch):
