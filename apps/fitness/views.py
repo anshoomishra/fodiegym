@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Q
 from rest_framework import mixins, status
@@ -6,6 +7,22 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
+
+from apps.payments.exceptions import (
+    PaymentProviderErrorAPIException,
+    PaymentProviderUnavailableAPIException,
+)
+from apps.payments.serializers import (
+    FitnessPaymentOrderSerializer,
+    FitnessPaymentVerificationInputSerializer,
+    FitnessPaymentVerificationResultSerializer,
+)
+from apps.payments.services import (
+    PaymentProviderError,
+    PaymentProviderUnavailable,
+    create_fitness_payment_order,
+    verify_fitness_payment,
+)
 
 from .models import (
     DailyCheckIn,
@@ -51,6 +68,10 @@ def _run_service(service, **kwargs):
     except DjangoValidationError as exc:
         detail = exc.message_dict if hasattr(exc, "message_dict") else exc.messages
         raise ValidationError(detail) from exc
+    except PaymentProviderUnavailable as exc:
+        raise PaymentProviderUnavailableAPIException(str(exc)) from exc
+    except PaymentProviderError as exc:
+        raise PaymentProviderErrorAPIException(str(exc)) from exc
 
 
 class FitnessProgramViewSet(
@@ -116,6 +137,51 @@ class FitnessEnrollmentViewSet(
 
     def get_queryset(self):
         return list_member_enrollments(member=self.request.user)
+
+    @action(detail=True, methods=("post",), url_path="create-payment")
+    def create_payment(self, request, pk=None):
+        enrollment = self.get_object()
+        attempt = _run_service(
+            create_fitness_payment_order,
+            enrollment=enrollment,
+        )
+        return Response(
+            FitnessPaymentOrderSerializer(
+                {
+                    "key_id": settings.RAZORPAY_KEY_ID,
+                    "order_id": attempt.razorpay_order_id,
+                    "amount": attempt.amount_paise,
+                    "currency": attempt.currency,
+                    "description": attempt.enrollment.program.title,
+                }
+            ).data
+        )
+
+    @action(detail=True, methods=("post",), url_path="verify-payment")
+    def verify_payment(self, request, pk=None):
+        enrollment = self.get_object()
+        input_serializer = FitnessPaymentVerificationInputSerializer(
+            data=request.data,
+        )
+        input_serializer.is_valid(raise_exception=True)
+        attempt = _run_service(
+            verify_fitness_payment,
+            enrollment=enrollment,
+            member=request.user,
+            **input_serializer.validated_data,
+        )
+        enrollment = FitnessEnrollment.objects.select_related(
+            "program",
+            "program__gym",
+        ).get(pk=enrollment.pk)
+        return Response(
+            FitnessPaymentVerificationResultSerializer(
+                {
+                    "payment_status": attempt.status,
+                    "enrollment": enrollment,
+                }
+            ).data
+        )
 
     @action(detail=True, methods=("get", "post"), url_path="check-ins")
     def check_ins(self, request, pk=None):

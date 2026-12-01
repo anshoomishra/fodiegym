@@ -95,6 +95,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "").strip()
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "").strip()
+if bool(RAZORPAY_KEY_ID) != bool(RAZORPAY_KEY_SECRET):
+    raise ImproperlyConfigured(
+        "RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured together."
+    )
 
 try:
     GST_RATE_PERCENT = Decimal(os.environ.get("GST_RATE_PERCENT", "5.00"))

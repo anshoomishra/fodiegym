@@ -10,6 +10,27 @@ const EMPTY_EXERCISE = {
   duration_minutes: "",
 };
 const EMPTY_MEAL = { meal_name: "", meal_type: "other", status: "taken" };
+let razorpayScriptPromise;
+
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => {
+        if (window.Razorpay) resolve();
+        else reject(new Error("Razorpay Checkout did not initialize."));
+      };
+      script.onerror = () => reject(new Error("Could not load Razorpay Checkout."));
+      document.body.appendChild(script);
+    }).catch((loadError) => {
+      razorpayScriptPromise = null;
+      throw loadError;
+    });
+  }
+  return razorpayScriptPromise;
+}
 
 function goalLabel(goal) {
   return (goal ?? "general_fitness")
@@ -155,21 +176,107 @@ export default function FitnessHub({ signedIn, onSignIn }) {
     setError("");
     setNotice("");
     try {
-      await apiRequest(`/fitness/programs/${program.id}/enroll/`, {
+      const enrollment = await apiRequest(`/fitness/programs/${program.id}/enroll/`, {
         method: "POST",
         authenticated: true,
         body: {},
       });
-      setNotice(
-        Number(program.subscription_price) > 0
-          ? "Enrollment requested. Your trainer or gym owner must record payment before your plan becomes active."
-          : "You’re enrolled. Your coach-set plan is ready.",
-      );
       await loadHub();
+      if (enrollment.status === "pending_payment") {
+        await startEnrollmentPayment(enrollment);
+      } else {
+        setNotice("You’re enrolled. Your coach-set plan is ready.");
+      }
     } catch (requestError) {
       setError(requestError.message);
     } finally {
-      setBusy("");
+      setBusy((current) =>
+        current === `join-${program.id}` ? "" : current,
+      );
+    }
+  }
+
+  async function startEnrollmentPayment(enrollment) {
+    const busyKey = `payment-${enrollment.id}`;
+    setBusy(busyKey);
+    setError("");
+    setNotice("");
+    let checkoutCallbackReceived = false;
+    try {
+      const order = await apiRequest(
+        `/fitness/enrollments/${enrollment.id}/create-payment/`,
+        {
+          method: "POST",
+          authenticated: true,
+          body: {},
+        },
+      );
+      await loadRazorpayCheckout();
+      const checkout = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: "GymTech AI",
+        description: order.description,
+        order_id: order.order_id,
+        handler: async (result) => {
+          checkoutCallbackReceived = true;
+          try {
+            const verification = await apiRequest(
+              `/fitness/enrollments/${enrollment.id}/verify-payment/`,
+              {
+                method: "POST",
+                authenticated: true,
+                body: {
+                  razorpay_order_id: result.razorpay_order_id,
+                  razorpay_payment_id: result.razorpay_payment_id,
+                  razorpay_signature: result.razorpay_signature,
+                },
+              },
+            );
+            await loadHub();
+            if (verification.payment_status === "paid") {
+              setNotice("Payment verified. Your fitness plan is now active.");
+            } else if (verification.payment_status === "refund_required") {
+              setError(
+                "Payment was captured but could not activate this plan. Please contact support for a refund.",
+              );
+            } else if (verification.payment_status === "failed") {
+              setError("Razorpay reported that this payment failed. You can retry.");
+            } else {
+              setNotice(
+                "Payment submitted. Your plan will activate after Razorpay confirms capture.",
+              );
+            }
+          } catch (verificationError) {
+            setError(
+              `${verificationError.message} Your enrollment remains pending until payment is verified.`,
+            );
+          } finally {
+            setBusy((current) => (current === busyKey ? "" : current));
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            if (!checkoutCallbackReceived) {
+              setBusy((current) => (current === busyKey ? "" : current));
+              setNotice("Payment was not completed. You can retry from your enrollment.");
+            }
+          },
+        },
+      });
+      checkout.on("payment.failed", (result) => {
+        checkoutCallbackReceived = true;
+        const description =
+          result?.error?.description || "Razorpay reported that this payment failed.";
+        setError(description);
+        setBusy((current) => (current === busyKey ? "" : current));
+      });
+      checkout.open();
+      setNotice("Complete your payment in the Razorpay checkout window.");
+    } catch (paymentError) {
+      setError(paymentError.message);
+      setBusy((current) => (current === busyKey ? "" : current));
     }
   }
 
@@ -507,7 +614,7 @@ export default function FitnessHub({ signedIn, onSignIn }) {
             {enrollments.length === 0 ? (
               <div className="fitness-empty">
                 <strong>Your plan will appear here after you enroll.</strong>
-                <span>Free plans start right away. Paid plans activate after payment is recorded.</span>
+                <span>Free plans start right away. Paid plans activate after Razorpay confirms payment.</span>
               </div>
             ) : (
               <>
@@ -533,6 +640,17 @@ export default function FitnessHub({ signedIn, onSignIn }) {
                       <span className={`fitness-status ${enrollment.status}`}>
                         {enrollment.status.replaceAll("_", " ")}
                       </span>
+                      {enrollment.status === "pending_payment" && (
+                        <button
+                          className="button secondary small"
+                          disabled={busy === `payment-${enrollment.id}`}
+                          onClick={() => startEnrollmentPayment(enrollment)}
+                        >
+                          {busy === `payment-${enrollment.id}`
+                            ? "Opening checkout…"
+                            : "Pay with Razorpay"}
+                        </button>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -1044,7 +1162,7 @@ export default function FitnessHub({ signedIn, onSignIn }) {
                           disabled={busy === `trainer-${enrollment.id}`}
                           onClick={() => trainerAction(enrollment, "payment")}
                         >
-                          Record payment
+                          Record offline payment
                         </button>
                       )}
                       <button

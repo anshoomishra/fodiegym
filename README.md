@@ -84,10 +84,24 @@ Active gym owners and trainers can create a program with
 `POST /api/v1/fitness/programs/`, including its goal, duration, optional fee,
 participant limit, and coach-authored seven-day schedule. Members enroll with
 `POST /api/v1/fitness/programs/{id}/enroll/`. Free enrollments start
-immediately; paid enrollments remain pending until an assigned trainer, gym
-owner, or administrator records payment. Trainers can confirm payment at
-`POST /api/v1/fitness/trainer/enrollments/{id}/confirm-payment/`. No fitness
-payment gateway is configured.
+immediately. For paid INR plans, the member portal creates a Razorpay order at
+`POST /api/v1/fitness/enrollments/{id}/create-payment/` and opens Razorpay
+Checkout. The portal submits the Checkout response to
+`POST /api/v1/fitness/enrollments/{id}/verify-payment/`; the API verifies the
+signature and payment status with Razorpay before activating the enrollment.
+The signed webhook endpoint is
+`POST /api/v1/payments/razorpay/webhook/`; configure Razorpay to send the
+`payment.captured` and `payment.failed` events there. Set `RAZORPAY_KEY_ID`,
+`RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the environment. Keep
+the secret values out of source control and use Razorpay test-mode credentials
+for local development. Fitness plans in currencies other than INR cannot be
+paid through this integration.
+
+Trainers, gym owners, and administrators can still record off-platform
+payments at `POST /api/v1/fitness/trainer/enrollments/{id}/confirm-payment/`.
+If Razorpay captures a payment after the enrollment has already been cancelled
+or activated through another method, the payment attempt is flagged as requiring
+a refund; refunds are handled manually and are not initiated by this service.
 
 Members can view their enrollments at `GET /api/v1/fitness/enrollments/`, submit
 one daily workout and meal-adherence check-in at
