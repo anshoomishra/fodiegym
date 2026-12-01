@@ -155,6 +155,9 @@ or archive menu items with the corresponding admin actions. Fitness payment
 confirmation is available as an enrollment admin action. Order item and bill
 snapshots are read-only; order status and payment status are manageable, but
 unpaid prepaid orders cannot be advanced to confirmed or later states.
+Celery task results are also stored in the database and available from the
+admin's **Task results** list, including queued, started, retrying, successful,
+and failed tasks. Task arguments are not stored in the extended result metadata.
 
 The portal is available at <http://localhost:5173> and the Django API at
 <http://localhost:8000>. The portal separates meal discovery (`/menu`), cart and

@@ -2,12 +2,16 @@ from django.apps import apps
 from django.contrib import admin
 from django.urls import reverse
 from django.forms.models import model_to_dict
+from celery import states
+from celery.signals import before_task_publish
 import pytest
 
 from apps.accounts.models import User
 from apps.nutrition.models import Kitchen
 from apps.orders.admin import OrderAdminForm
 from apps.orders.models import Order
+from django_celery_results.models import TaskResult
+from config.celery import app as celery_app
 
 
 def domain_models():
@@ -41,6 +45,34 @@ def test_staff_can_open_every_domain_model_changelist(client):
         assert response.status_code == 200, (
             f"Admin changelist for {model._meta.label} did not load."
         )
+
+
+@pytest.mark.django_db
+def test_queued_celery_task_is_visible_with_status_in_admin(client):
+    task_id = "admin-visible-task-001"
+    before_task_publish.send(
+        sender="apps.orders.tasks.auto_confirm_order",
+        headers={"id": task_id},
+    )
+    task = TaskResult.objects.get(task_id=task_id)
+    user = User.objects.create_superuser(
+        email="task-admin@example.com",
+        password="Secure-Admin-Password-903!",
+    )
+    client.force_login(user)
+
+    response = client.get(
+        reverse("admin:django_celery_results_taskresult_changelist"),
+    )
+
+    assert admin.site.is_registered(TaskResult)
+    assert response.status_code == 200
+    assert task_id.encode() in response.content
+    assert task.status == states.PENDING
+
+    celery_app.backend.store_result(task_id, {"done": True}, states.SUCCESS)
+    task.refresh_from_db()
+    assert task.status == states.SUCCESS
 
 
 @pytest.mark.django_db
